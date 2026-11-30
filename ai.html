@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="3.5">
+<meta name="app-version" content="3.6">
 <script src="site-nav.js?v=1.0"></script>
 <title>AI 분석실 · 수학 학습지+</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -311,10 +311,25 @@ function typeOptions(cur){
   TAX.cats.forEach(c=>{ h+=`<optgroup label="${esc(c.icon+' '+c.name)}">`;
     c.subs.forEach(s=>{ if(s.hidden && s.code!==cur) return; h+=`<option value="${s.code}" ${s.code===cur?'selected':''}>${esc(s.name)}${s.custom?' ✚':''}</option>`; });
     h+='</optgroup>'; });
-  if(cur && !TAX.byCode[cur] && !/^accept:/.test(cur)) h+=`<option value="${esc(cur)}" selected>${esc(cur)}</option>`;
+  if(cur && !TAX.byCode[cur] && !isAccCode(cur)) h+=`<option value="${esc(cur)}" selected>${esc(cur)}</option>`;
   // ✅ 정답 인정 (v1.5) — 출제 오류·표기 차이로 실은 맞은 답. 유형 집계·학생 분석에서 오답으로 세지 않는다
-  h+=`<optgroup label="✅ 정답 인정 (오답 아님)">${Object.entries(ACCEPT_REASONS).map(([k,v])=>`<option value="accept:${k}" ${cur==='accept:'+k?'selected':''}>✅ ${esc(v)}</option>`).join('')}</optgroup>`;
-  return h;
+  return h+acceptOptgroup(cur);
+}
+/* ✅ 정답 인정 고르기 — 값은 'accept:사유' (v1.5 typeOptions). v3.6 부터 옮길 곳 목록(targetOptions)에도 — 교사 보고
+   「재분류 드롭다운에 정답 인정이 안 나온다」: 여러 개 옮기기·🤖 재분류 결과·🔎 검토 결과 목록에는 유형만 있었다 */
+const isAccCode=code=>/^accept:/.test(String(code||''));
+const acceptOptgroup=cur=>`<optgroup label="✅ 정답 인정 (오답 아님)">${Object.entries(ACCEPT_REASONS).map(([k,v])=>`<option value="accept:${k}" ${cur==='accept:'+k?'selected':''}>✅ ${esc(v)}</option>`).join('')}</optgroup>`;
+/** 고른 값의 이름 — 유형이면 「대분류 › 유형」, 정답 인정이면 「✅ 정답 인정 · 사유」 (v3.6) */
+const targetName=code=>isAccCode(code) ? '✅ 정답 인정 · '+(ACCEPT_REASONS[code.slice(7)]||code.slice(7)) : typeName(TAX,code);
+/** 옮기기 목록 [[항목, 유형 코드 또는 'accept:사유', 교사가 정함?], …] → 학습지별 바꿀 것 (v3.6).
+    유형이면 ai-lab.js changesByWs 그대로, 'accept:…' 이면 유형(sub)은 두고 accepted 만 붙인다 — moveItem(한 줄 고르기)과 같은 꼴이라
+    applyChanges 가 학생 기록에도 반영하고(syncAcceptedRecords), 되돌리면 원래 유형으로 돌아간다 */
+function changesByWsAcc(pairs){
+  const at=new Date().toISOString();
+  const out=changesByWs(pairs.filter(p=>!isAccCode(p[1])));
+  pairs.filter(p=>isAccCode(p[1])).forEach(([it,code])=>{
+    (out[it.wsId]||(out[it.wsId]=[])).push({ kind:it.kind, qid:it.qid, key:it.key, accepted:{ reason:code.slice(7), at, by:tUser.email } }); });
+  return out;
 }
 const acceptBadge=a=>a?`<span class="badge" style="background:#dcfce7;color:#15803d" title="${esc('정답으로 인정 · '+fmtAt(a.at)+' · '+(a.by||''))}">✅ 정답 인정 · ${esc(ACCEPT_REASONS[a.reason]||a.reason||'')}</span>`:'';
 /** 문항 글 + 정답 (v1.8, 교사 요청) — 오답만 나열되면 무슨 문제의 오답인지, 어떤 유형인지 알 수 없어서 오답 옆에 문제를 같이 보여 준다.
@@ -350,11 +365,15 @@ async function syncAcceptedRecords(ws){
   if(n||errs) toast(`📒 학생 기록 ${n}명 반영${errs?` · 실패 ${errs}명`:''}`);
   return { n, errs };
 }
-/** 옮길 곳 고르기 — 자기 자신과 숨긴 유형은 뺀다 (v1.1) */
-function targetOptions(exclude, cur){
-  let h=`<option value="">— 옮길 유형 고르기 —</option>`;
-  TAX.cats.forEach(c=>{ const subs=c.subs.filter(s=>!s.hidden && s.code!==exclude); if(!subs.length) return;
+/** 옮길 곳 고르기 — 자기 자신과 숨긴 유형은 뺀다 (v1.1).
+    v3.6: accept 이면 맨 아래에 ✅ 정답 인정 · head 는 맨 위 빈 줄의 글('' 이면 빈 줄 없음) ·
+    지금 값(cur)이 숨긴 유형이나 분류표에 없는 코드여도 그 줄을 넣는다 — 없으면 목록 첫 유형이 고른 것처럼 보였다 */
+function targetOptions(exclude, cur, accept, head='— 옮길 유형 고르기 —'){
+  let h=head?`<option value="">${esc(head)}</option>`:'';
+  TAX.cats.forEach(c=>{ const subs=c.subs.filter(s=>(!s.hidden || (cur && s.code===cur)) && s.code!==exclude); if(!subs.length) return;
     h+=`<optgroup label="${esc(c.icon+' '+c.name)}">${subs.map(s=>`<option value="${s.code}" ${s.code===cur?'selected':''}>${esc(s.name)}${s.custom?' ✚':''}</option>`).join('')}</optgroup>`; });
+  if(cur && !TAX.byCode[cur] && !isAccCode(cur)) h+=`<option value="${esc(cur)}" selected>${esc(cur)}</option>`;
+  if(accept) h+=acceptOptgroup(cur);
   return h;
 }
 function typeBadge(code){
@@ -1143,9 +1162,9 @@ window.showTypeItems=code=>{
   const bar=`<div class="row small" style="position:sticky;top:0;background:var(--paper);padding:8px 0;border-bottom:1px solid var(--rule);margin-bottom:8px;z-index:1">
       <label class="row"><input type="checkbox" onchange="tiAll(this.checked)"> 모두 고르기</label>
       <span id="ti-count" class="muted">0개 고름</span>
-      <select id="ti-target" class="typesel" style="max-width:240px">${targetOptions(code)}</select>
+      <select id="ti-target" class="typesel" style="max-width:240px">${targetOptions(code, '', true)}</select>
       <button class="btn btn-ai" onclick="tiMoveSel()">↪ 고른 것 옮기기</button></div>`;
-  openModal(isAcc?`✅ 정답 인정 — ${items.length}개`:`🏷 ${code?typeName(TAX,code):'미분류'} — ${items.length}개`, `<div class="small muted" style="margin-bottom:4px">하나만 바꾸려면 옆 목록에서 고르고, 여러 개는 체크한 뒤 위에서 옮길 유형을 골라 [옮기기]를 누르세요. 바로 저장되고, 교사가 정한 것으로 남아 다시 분석해도 바뀌지 않습니다.</div>`
+  openModal(isAcc?`✅ 정답 인정 — ${items.length}개`:`🏷 ${code?typeName(TAX,code):'미분류'} — ${items.length}개`, `<div class="small muted" style="margin-bottom:4px">하나만 바꾸려면 옆 목록에서 고르고, 여러 개는 체크한 뒤 위에서 옮길 유형을 골라 [옮기기]를 누르세요. 두 목록 모두 맨 아래에 <b>✅ 정답 인정</b>이 있습니다. 바로 저장되고, 교사가 정한 것으로 남아 다시 분석해도 바뀌지 않습니다.</div>`
     + bar + [...byWs.entries()].map(([wsId,l])=>`<div class="qblock"><b class="small">${esc(WORKSHEETS.find(w=>w.id===wsId)?.title||wsId)}</b>${qGroups(l).map(g=>`
       <div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--rule)"><span class="small" style="font-weight:700">${g[0].idx+1}번</span>${qBodyOfRow(g[0])}${g.map(rowHtml).join('')}</div>`).join('')}</div>`).join(''));
 };
@@ -1172,8 +1191,8 @@ window.tiMoveSel=async()=>{
   if(!items.length){ toast('옮길 오답을 체크하세요'); return; }
   if(running) return; running=true;
   const code=_md.code;
-  try{ const n=await applyChanges(changesByWs(items.map(it=>[it,to,true]))); running=false;
-    toast(`✅ ${n}개를 「${typeName(TAX,to)}」(으)로 옮겼습니다`); if(TAB==='types') renderTypes(); showTypeItems(code); }
+  try{ const n=await applyChanges(changesByWsAcc(items.map(it=>[it,to,true]))); running=false;   // ✅ 정답 인정도 고를 수 있다 (v3.6)
+    toast(`✅ ${n}개를 「${targetName(to)}」(으)로 옮겼습니다`); if(TAB==='types') renderTypes(); showTypeItems(code); }
   catch(e){ running=false; toast('옮기기 실패: '+e.message); }
 };
 /** 유형 하나의 오답을 모두 다른 유형으로 (v1.1). 교사가 더한 유형이면 「합치기」 — 옮긴 뒤 숨기고 mergedInto 를 남긴다
@@ -1238,7 +1257,7 @@ window.runClassify=async()=>{
   }
   running=false;
   const g=groupAssignments(items, res);
-  classifyResult={ items, proposals:res.proposals, toExisting:[...g.toExisting.entries()].map(([code,l])=>({code,items:l,on:code!==TAX_UNKNOWN||l.some(it=>!it.sub)})),
+  classifyResult={ items, proposals:res.proposals, toExisting:[...g.toExisting.entries()].map(([code,l])=>({code,items:l,on:code!==TAX_UNKNOWN||l.some(it=>!it.sub), skip:new Set(), target:''})),
     toProposal:g.toProposal, bad };
   const log=$('prog-log')?.innerHTML||'';
   renderTypes();
@@ -1364,34 +1383,58 @@ function drawReviewResult(){
   const discard=`<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" onclick="clDiscard()">버리기</button>`;
   const head=`<div class="small" style="margin-bottom:8px">검토한 오답 <b>${r.judged}개</b> 중 <b>${r.changed}개</b>를 현재와 다른 유형으로 제안했고 <b>${r.kept}개</b>는 현재 유형이 맞다고 봤습니다${
     r.missing?` · 답을 못 받은 ${r.missing}개는 그대로 둡니다${r.bad?` (호출 실패 ${r.bad}번)`:''}`:''}.
-    AI 는 틀릴 수 있으니 문제와 원인을 보고 <b>체크한 것만</b> 적용하세요. 적용한 것은 교사가 정한 것으로 남습니다.</div>`;
-  if(!r.toExisting.length) return head+`<div class="small" style="color:var(--green);font-weight:700">바꿀 것이 없습니다 — AI 가 본 오답은 모두 현재 유형이 맞다고 했습니다.</div>`+discard+`</div>`;
-  const rowHtml=(g,gi,row)=>{
-    const ids=row.parts.map(p=>p.id).join(','); const off=row.parts.every(p=>g.skip.has(p.id));
-    const q=(WORKSHEETS.find(w=>w.id===row.wsId)?.questions||[]).find(x=>x.id===row.qid); const qt=tidyTex(plainText(q?.text??row.q,600));
-    const why=row.parts.map(p=>p.why).find(Boolean)||'';
-    return `<div class="it ${off?'off':''}"><input type="checkbox" ${off?'':'checked'} onchange="clItem(${gi},'${ids}',this.checked)" style="margin-top:4px">
+    AI 는 틀릴 수 있으니 문제와 원인을 보고 <b>체크한 것만</b> 적용하세요. 적용한 것은 교사가 정한 것으로 남습니다.
+    묶음 목록에서 목적지를 바꾸거나(✅ 정답 인정 포함), 줄마다 「이 오답만 바로 바꾸기」로 따로 정할 수도 있습니다(바로 저장).</div>`;
+  if(!r.toExisting.length) return head+`<div class="small" style="color:var(--green);font-weight:700">${r.changed?'남은 제안이 없습니다 — 제안한 오답을 모두 따로 정했습니다.':'바꿀 것이 없습니다 — AI 가 본 오답은 모두 현재 유형이 맞다고 했습니다.'}</div>`+discard+`</div>`;
+  const blocks=r.toExisting.map((g,gi)=>clGroupHtml(g,gi)).join('');
+  const nOn=r.toExisting.filter(g=>g.on).reduce((n,g)=>n+g.items.filter(it=>!g.skip.has(it.id)).length,0);
+  return head+blocks+discard+`<button class="btn btn-ai" ${nOn?'':'disabled'} onclick="applyReview()">✅ 고른 것 적용 (오답 ${nOn}개)</button></div>`;
+}
+/** 결과의 「기존 유형으로 옮길」 묶음 하나 — 🔎 검토(v2.0)와 🤖 재분류(v3.6) 결과가 같이 쓴다.
+    묶음 체크 · 목적지(AI 가 고른 유형 — 바꿀 수 있고, v3.6 부터 ✅ 정답 인정도) · 오답 줄들 */
+function clGroupHtml(g,gi){
+  const n=g.items.filter(it=>!g.skip.has(it.id)).length;
+  return `<div class="qblock"><div class="row"><input type="checkbox" ${g.on?'checked':''} onchange="clMove(${gi},this.checked)">
+      <select class="typesel" style="max-width:260px" onchange="clMoveTo(${gi},this.value)" title="AI 가 고른 유형 — 다른 유형이나 ✅ 정답 인정으로 바꿀 수 있습니다">${targetOptions('', g.target||g.code, true, '')}</select>
+      <span class="small">으로 ${g.items.length}개 <span class="muted">(체크 ${n})</span></span>${g.target&&g.target!==g.code?` <span class="small muted">(AI 제안: ${esc(typeName(TAX,g.code))})</span>`:''}</div>
+      ${mergeTypedItems(g.items).map(row=>clRowHtml(g,gi,row)).join('')}</div>`;
+}
+/** 결과의 오답 한 줄 — 한 줄 = 같은 오답의 예상·빈출(mergeTypedItems). 체크(묶음 적용에 넣을지) · 현재 유형 · 문제 · AI 의 까닭 ·
+    「이 오답만 바로 바꾸기」(v3.6 — 유형이나 ✅ 정답 인정을 고르면 바로 저장하고 결과에서 뺀다: clRowSet) */
+function clRowHtml(g,gi,row){
+  const ids=row.parts.map(p=>p.id).join(','); const off=row.parts.every(p=>g.skip.has(p.id));
+  const q=(WORKSHEETS.find(w=>w.id===row.wsId)?.questions||[]).find(x=>x.id===row.qid); const qt=tidyTex(plainText(q?.text??row.q,600));
+  const why=row.parts.map(p=>p.why).find(Boolean)||'';
+  return `<div class="it ${off?'off':''}"><input type="checkbox" ${off?'':'checked'} onchange="clItem(${gi},'${ids}',this.checked)" style="margin-top:4px">
       <div style="flex:1"><span class="wrong">${esc(row.wrong)}</span>${row.ai?` <span class="badge" style="background:#ede9fe;color:#5b21b6">🕳 예상</span>`:''}${row.freq?` <span class="badge" style="background:var(--red-lt);color:var(--red)">📊 빈출 ${row.freq.students}명</span>`:''}
         <span class="small muted">현재</span> ${typeBadge(row.sub)}
         <span class="small muted"> — ${esc((WORKSHEETS.find(w=>w.id===row.wsId)?.title||'')+' '+(row.idx+1)+'번')}</span>
+        <select class="typesel" onchange="clRowSet(${gi},'${ids}',this.value)" title="이 오답만 고른 유형으로 바로 바꿉니다(저장됨 · 결과에서 빠짐). 출제 오류·표기 차이로 실은 맞은 답이면 맨 아래 ✅ 정답 인정${row.ai&&row.freq?' (예상·빈출 둘 다 바뀝니다)':''}">${targetOptions('', '', true, '— 이 오답만 바로 바꾸기 —')}</select>
         <span class="path">${esc((row.freq?.path)||(row.ai?.path)||'')}</span>
         <div class="muted small" title="${esc(qt)}">문제: ${esc(qt.length>90?qt.slice(0,90)+'…':qt)||'(글 없음)'}</div>
         ${why?`<div class="small" style="color:var(--violet)">🤖 ${esc(why)}</div>`:''}</div></div>`;
-  };
-  const blocks=r.toExisting.map((g,gi)=>{
-    const n=g.items.filter(it=>!g.skip.has(it.id)).length;
-    return `<div class="qblock"><div class="row"><input type="checkbox" ${g.on?'checked':''} onchange="clMove(${gi},this.checked)">
-      <select class="typesel" style="max-width:260px" onchange="clMoveTo(${gi},this.value)" title="AI 가 고른 유형 — 다른 유형으로 바꿀 수 있습니다">${targetOptions('', g.target||g.code).replace('<option value="">— 옮길 유형 고르기 —</option>','')}</select>
-      <span class="small">으로 ${g.items.length}개 <span class="muted">(체크 ${n})</span></span>${g.target&&g.target!==g.code?` <span class="small muted">(AI 제안: ${esc(typeName(TAX,g.code))})</span>`:''}</div>
-      ${mergeTypedItems(g.items).map(row=>rowHtml(g,gi,row)).join('')}</div>`;
-  }).join('');
-  const nOn=r.toExisting.filter(g=>g.on).reduce((n,g)=>n+g.items.filter(it=>!g.skip.has(it.id)).length,0);
-  return head+blocks+discard+`<button class="btn btn-ai" ${nOn?'':'disabled'} onclick="applyReview()">✅ 고른 것 적용 (오답 ${nOn}개)</button></div>`;
 }
 /** 검토 결과에서 오답 한 줄(예상·빈출이 같이 있으면 둘 다)을 체크/해제 — idsStr 은 쉼표로 이은 항목 id */
 window.clItem=(gi,idsStr,on)=>{ const g=classifyResult?.toExisting?.[gi]; if(!g) return;
   String(idsStr).split(',').forEach(id=>{ if(on) g.skip.delete(id); else g.skip.add(id); });
   $('cl-result').innerHTML=drawClassifyResult(); };
+/** 결과에서 오답 한 줄만 바로 바꾸기 (v3.6) — 고른 유형이나 ✅ 정답 인정으로 바로 저장하고(교사가 정한 것) 결과 목록에서 뺀다.
+    묶음 적용([✅ 고른 것 적용])과 따로 움직인다 — 같은 묶음의 다른 오답은 AI 제안대로 두고 이것만 다르게 할 때.
+    🏷 분류표의 개수는 결과를 적용하거나 버릴 때 다시 센다(여기서 탭을 다시 그리면 진행 기록이 사라진다) */
+window.clRowSet=async(gi,idsStr,code)=>{
+  const r=classifyResult, g=r?.toExisting?.[gi]; if(!g || !code) return;
+  if(running){ toast('지금 하는 것이 끝난 뒤에 바꿔 주세요'); $('cl-result').innerHTML=drawClassifyResult(); return; }
+  const ids=new Set(String(idsStr).split(','));
+  const its=g.items.filter(it=>ids.has(it.id)); if(!its.length) return;
+  running=true;
+  try{
+    await applyChanges(changesByWsAcc(its.map(it=>[it,code,true])));
+    g.items=g.items.filter(it=>!ids.has(it.id)); ids.forEach(id=>g.skip.delete(id));
+    if(!g.items.length) r.toExisting.splice(gi,1);
+    running=false; toast(`✅ 「${targetName(code)}」(으)로 바꿨습니다`);
+  }catch(e){ running=false; toast('저장 실패: '+e.message); console.error(e); }
+  $('cl-result').innerHTML=drawClassifyResult();
+};
 window.applyReview=async()=>{
   const r=classifyResult; if(!r || r.mode!=='review' || running) return;
   const pairs=[];
@@ -1399,7 +1442,7 @@ window.applyReview=async()=>{
   if(!pairs.length){ toast('적용할 것을 체크하세요'); return; }
   running=true;
   try{
-    const n=await applyChanges(changesByWs(pairs));
+    const n=await applyChanges(changesByWsAcc(pairs));   // 목적지가 ✅ 정답 인정일 수 있다 (v3.6)
     classifyResult=null; running=false;
     toast(`✅ 적용했습니다 — 오답 ${n}개의 유형을 바꿨습니다`); renderTypes();
   }catch(e){ running=false; toast('적용 실패: '+e.message); console.error(e); }
@@ -1426,14 +1469,14 @@ function drawClassifyResult(){
       <input type="text" ${into?'disabled':''} value="${esc(p.name)}" onchange="clProp(${i},'name',this.value)" style="width:150px"></div>
     <input type="text" ${into?'disabled':''} value="${esc(p.desc)}" onchange="clProp(${i},'desc',this.value)" style="width:100%;margin-top:6px;${into?'opacity:.45':''}">
     ${ex(l)}</div>`; }).join('');
-  const moves=r.toExisting.map((g,i)=>`<div class="qblock"><div class="row"><input type="checkbox" ${g.on?'checked':''} onchange="clMove(${i},this.checked)">
-      <select class="typesel" style="max-width:260px" onchange="clMoveTo(${i},this.value)" title="AI 가 고른 유형 — 다른 유형으로 바꿀 수 있습니다">${targetOptions('', g.target||g.code).replace('<option value="">— 옮길 유형 고르기 —</option>','')}</select>
-      <span class="small">으로 ${g.items.length}개</span>${g.target&&g.target!==g.code?` <span class="small muted">(AI 제안: ${esc(typeName(TAX,g.code))})</span>`:''}</div>${ex(g.items)}</div>`).join('');
-  const nOn=r.proposals.filter(p=>p.on && !p.target).length, mOn=r.toExisting.filter(g=>g.on).reduce((n,g)=>n+g.items.length,0)
+  /* v3.6: 기존 유형으로 옮길 묶음도 🔎 검토 결과처럼 오답을 모두 보여 주고 줄마다 체크·「이 오답만 바로 바꾸기」(✅ 정답 인정 포함) —
+     예시 4개만 보이면 묶음 목적지를 ✅ 정답 인정으로 바꿨을 때 안 보이는 오답까지 정답이 되므로 */
+  const moves=r.toExisting.map((g,gi)=>clGroupHtml(g,gi)).join('');
+  const nOn=r.proposals.filter(p=>p.on && !p.target).length, mOn=r.toExisting.filter(g=>g.on).reduce((n,g)=>n+g.items.filter(it=>!g.skip.has(it.id)).length,0)
     + r.proposals.filter(p=>p.on).reduce((n,p)=>n+(r.toProposal.get(p.key)||[]).length,0);
   return `<div style="margin-top:12px">
     ${props?`<div style="font-weight:700;margin-bottom:6px">✚ 새 유형 제안 ${r.proposals.length}개 <span class="small muted">— 이름·대분류·설명을 고쳐서 채택할 수 있습니다</span></div>${props}`:'<div class="small muted">새 유형 제안은 없습니다.</div>'}
-    ${moves?`<div style="font-weight:700;margin:12px 0 6px">↪ 기존 유형으로 옮길 것</div>${moves}`:''}
+    ${moves?`<div style="font-weight:700;margin:12px 0 6px">↪ 기존 유형으로 옮길 것 <span class="small muted" style="font-weight:400">— 묶음 목록에서 목적지를 바꾸거나(✅ 정답 인정 포함), 줄마다 체크를 풀거나 「이 오답만 바로 바꾸기」로 따로 정할 수 있습니다</span></div>${moves}`:''}
     <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" onclick="clDiscard()">버리기</button>
       <button class="btn btn-ai" ${nOn+mOn?'':'disabled'} onclick="applyClassify()">✅ 고른 것 적용 (새 유형 ${nOn}개 · 오답 ${mOn}개)</button></div></div>`;
 }
@@ -1456,8 +1499,9 @@ window.applyClassify=async()=>{
     }
     // 기존 유형에 넣기로 한 제안 · 목적지를 바꾼 묶음은 교사가 정한 것(manual)
     r.proposals.filter(p=>p.on && p.target).forEach(p=>(r.toProposal.get(p.key)||[]).forEach(it=>pairs.push([it,p.target,true])));
-    r.toExisting.filter(g=>g.on).forEach(g=>g.items.forEach(it=>pairs.push([it, g.target||g.code, !!g.target])));
-    const n=await applyChanges(changesByWs(pairs));
+    // v3.6: 줄마다 체크를 풀 수 있고(skip), 목적지가 ✅ 정답 인정('accept:…')일 수 있다
+    r.toExisting.filter(g=>g.on).forEach(g=>g.items.filter(it=>!g.skip.has(it.id)).forEach(it=>pairs.push([it, g.target||g.code, !!g.target])));
+    const n=await applyChanges(changesByWsAcc(pairs));
     classifyResult=null; running=false;
     toast(`✅ 적용했습니다 — 새 유형 ${adopted.length}개 · 오답 ${n}개`); renderTypes();
   }catch(e){ running=false; toast('적용 실패: '+e.message); console.error(e); }

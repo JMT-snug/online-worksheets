@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-  <meta name="app-version" content="17.2">
+  <meta name="app-version" content="17.3">
   <script src="site-nav.js?v=1.1" defer></script>
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -1875,18 +1875,61 @@ function _studentAnsText(q, raw){
   const texts=nums.split(',').map(n=>(q.options||[])[+n-1]).filter(t=>t!=null);
   return nums+'번'+(texts.length?` (${texts.join(' / ')})`:'');
 }
-/** 이 문항의 오답 경로 목록(예상 + 빈출, 같은 오답은 합침 · 상한 없음) + 내 답과 일치하는지 */
+/* 🏷 오답 유형 (v17.3, 2026-11-30 교사 요청 「시험기간 학습진단에도 오답 유형에 대한 분석을 추가」)
+   예상·빈출 오답(aiTraps·freqTraps)에는 AI 분석실이 붙인 유형 코드 sub(예: calc.sign = 계산 실수>부호)가 있다.
+   분류표·셈법은 ai-lab.js 것을 그대로 쓴다(buildTaxonomy·typeName·studentWsTypes·mergeCatStats — AI 분석실 👤 학생 성취 분석과 같은 셈).
+   교사가 더한 유형 이름은 config/errorTaxonomy. 쓰는 곳: ① 오답 줄의 경로(traps[].sub·typeName — 서버가 ★ 줄에 유형 이름을 붙인다)
+   ② 시험 범위 오답 유형 분포(catStats — 새 서버는 typeAnalysis 를 써 준다) ③ 결과 창 「🏷 내 오답 유형」(우리가 센 값, 결과와 함께 저장).
+   ai-lab.js 를 못 읽었거나 분류표를 못 읽으면 유형 없이 예전처럼 보낸다. */
+let EXAM_TAX=null;
+async function loadExamTax(){
+  if(EXAM_TAX) return EXAM_TAX;
+  if(typeof buildTaxonomy!=='function') return null;
+  let subs=[];
+  try{ const s=await getDoc(doc(db,'config','errorTaxonomy')); subs=s.exists()?(s.data().subs||[]):[]; }
+  catch(e){ console.warn('[오답 유형 분류표 읽기 실패 — 기본 유형만]', e?.message); }
+  EXAM_TAX=buildTaxonomy(subs);
+  return EXAM_TAX;
+}
+/** 유형 코드 → 「계산 실수>부호」 — 분류표를 아직 못 읽었거나 분류표에 없는 코드면 '' */
+function _examTypeName(sub){
+  if(!sub || !EXAM_TAX || typeof typeName!=='function' || !EXAM_TAX.byCode[sub]) return '';
+  return typeName(EXAM_TAX, sub, '>');
+}
+/** 시험 범위의 오답 유형 분포 — { wrongTotal, matched, cats:[{code, name, icon, count, subs:[{name, count}]}] } 또는 null.
+    wrongTotal = 범위 일반 학습지에서 낸 서로 다른 오답 수(정답 인정한 답 제외), matched = 그중 유형을 아는 것.
+    「원인 불명확(etc.unknown)」과 분류표에 없는 코드는 학생에게 쓸모가 없어 뺀다(🔁 복습 가중 출제와 같은 규칙) */
+function _examTypeStats(ex){
+  if(!EXAM_TAX || typeof studentWsTypes!=='function' || typeof mergeCatStats!=='function') return null;
+  const parts=[];
+  for(const id of (ex.wsIds||[])){
+    const ws=WORKSHEETS.find(w=>w.id===id), r=wsProgress[id];
+    if(!ws || !r?.perQuestion || ws.type==='review') continue;   // 복습 학습지는 문항 기록을 남기지 않는다
+    parts.push(studentWsTypes(ws, r, EXAM_TAX));
+  }
+  if(!parts.length) return null;
+  const cs=mergeCatStats(parts, EXAM_TAX);
+  const unk=typeof TAX_UNKNOWN==='string'?TAX_UNKNOWN:'etc.unknown';
+  const cats=cs.cats.filter(c=>c.code!=='?').map(c=>{
+    const subs=c.subs.filter(x=>x.code!==unk).map(x=>({ name:x.name, count:x.count }));
+    return { code:c.code, name:c.name, icon:EXAM_TAX.cats.find(k=>k.code===c.code)?.icon||'', count:subs.reduce((n,x)=>n+x.count,0), subs };
+  }).filter(c=>c.count>0).sort((a,b)=>b.count-a.count);
+  return { wrongTotal:cs.wrongTotal, matched:cats.reduce((n,c)=>n+c.count,0), cats };
+}
+/** 이 문항의 오답 경로 목록(예상 + 빈출, 같은 오답은 합침 · 상한 없음) + 내 답과 일치하는지.
+    v17.3: 경로에 유형 코드(sub)와 이름(typeName)도 — 같은 오답이 양쪽에 있으면 빈출 쪽 유형을 따른다(ai-lab.js trapsFor 와 같다) */
 function _trapsFor(q, studentAns){
   const ai=q.aiTraps||[], fq=q.freqTraps||[];
   if(!ai.length && !fq.length) return [];
   const sa=_trapNorm(_ansForCompare(q, studentAns));
   const out=[], byKey=new Map();
-  ai.forEach(t=>{ const o={ wrong:String(t.wrong??''), path:String(t.path??''), label:String(t.label??''), src:'ai' }; out.push(o); byKey.set(_trapNorm(o.wrong), o); });
+  const ty=(o,t)=>{ if(!t.sub) return; o.sub=String(t.sub); const n=_examTypeName(o.sub); if(n) o.typeName=n; else delete o.typeName; };   // 🏷 (v17.3)
+  ai.forEach(t=>{ const o={ wrong:String(t.wrong??''), path:String(t.path??''), label:String(t.label??''), src:'ai' }; ty(o,t); out.push(o); byKey.set(_trapNorm(o.wrong), o); });
   fq.forEach(t=>{
     const key=_trapNorm(t.wrong); const prev=byKey.get(key);
-    if(prev){ prev.src='both'; if(t.path) prev.path=String(t.path); if(t.label) prev.label=String(t.label); prev.students=+t.students||0; return; }
+    if(prev){ prev.src='both'; if(t.path) prev.path=String(t.path); if(t.label) prev.label=String(t.label); prev.students=+t.students||0; ty(prev,t); return; }
     const o={ wrong:String(t.wrong??''), path:String(t.path??''), label:String(t.label??''), src:'freq', students:+t.students||0 };
-    out.push(o); byKey.set(key, o);
+    ty(o,t); out.push(o); byKey.set(key, o);
   });
   out.forEach(o=>{ o.hit = sa!=='' && _trapNorm(o.wrong)===sa; });
   return out;
@@ -1953,7 +1996,8 @@ function buildExamAIPayload(ex){
       firstTryRate:st.firstTryRate, unansweredCount:st.notAnswered,
       wrongItems, recoveredItems:recoveredItems.slice(0,12), unansweredItems:unansweredItems.slice(0,12) });
   }
-  return { worksheets, notStarted };
+  const types=_examTypeStats(ex);   // 🏷 오답 유형 분포 (v17.3) — 유형을 아는 오답이 하나도 없으면 보내지 않는다(예전 요청과 같다)
+  return { worksheets, notStarted, ...(types&&types.matched?{types}:{}) };
 }
 async function runExamAI(ex){
   const teacher=isTeacherAcct();
@@ -1962,6 +2006,7 @@ async function runExamAI(ex){
   if(!teacher && left<=0){ alert('이번 시험의 AI 진단을 모두 사용했어요.'); return; }
   const gate=examReviewGate(ex);
   if(!teacher && !gate.ok){ alert('시험 범위의 복습 학습지를 각각 1회 이상 풀어야 AI 진단을 받을 수 있어요.\n\n아직 안 한 복습 학습지:\n· '+gate.missing.map(w=>w.title).join('\n· ')); return; }
+  await loadExamTax();   // 🏷 오답 유형 분류표 (v17.3) — 못 읽어도 null 로 돌아오고 유형 없이 진행한다
   const payload=buildExamAIPayload(ex);
   if(!payload.worksheets.length && !payload.notStarted.length){ alert('시험 범위 학습지가 없어요.'); return; }
   const msg = teacher ? '교사 계정으로 AI 진단을 실행합니다 (횟수 제한 없음).'
@@ -1977,14 +2022,15 @@ async function runExamAI(ex){
       body: JSON.stringify({ token:AI_WEBAPP_TOKEN, action:'analyzeExamPrep', examTitle:ex.title, grade:ex.grade,
         // 교사 확인용 시트 기록에 쓰는 값 (v8.81) — 누가 몇 번째로 받았는지
         examId:ex.id, studentEmail:user.email, studentName:user.displayName||'', useCount:((EXAM_AI_STATE[ex.id]?.count)||0)+1,
-        dateRange:_mdStr(ex.start)+'~'+_mdStr(ex.end), worksheets:payload.worksheets, notStarted:payload.notStarted }) });
+        dateRange:_mdStr(ex.start)+'~'+_mdStr(ex.end), worksheets:payload.worksheets, notStarted:payload.notStarted,
+        ...(payload.types?{catStats:payload.types}:{}) }) });   // 🏷 오답 유형 분포 (v17.3) — 옛 서버는 모르는 칸이라 무시한다
     const out=await res.json();
     if(!out||!out.ok) throw new Error(out?.error==='unknown action' ? 'AI 서버가 아직 준비되지 않았어요 (선생님께 알려 주세요)' : (out?.error||'서버 응답 오류'));
     // 형식만 맞고 알맹이가 빈 결과는 진단을 받은 게 아니다 — 실패로 보내 횟수를 쓰지 않는다 (v8.91)
     if(!examAnalysisHasContent(out.analysis)) throw new Error('AI가 빈 진단을 돌려줬어요 (잠시 후 다시 시도해 주세요)');
     // 걸린 오답 경로는 AI 말고 우리가 직접 센다 — 지난 진단을 다시 열 때도 보이도록 결과와 함께 저장 (v8.90)
     const hits=_countTrapHits(payload.worksheets).slice(0,5);
-    const entry={ at:new Date().toISOString(), analysis:out.analysis||{}, ...(hits.length?{hits}:{}) };
+    const entry={ at:new Date().toISOString(), analysis:out.analysis||{}, ...(hits.length?{hits}:{}), ...(payload.types?{types:payload.types}:{}) };   // 🏷 유형 분포도 우리가 센 값 (v17.3)
     const st=EXAM_AI_STATE[ex.id]||{count:0,results:[]};
     st.count=(st.count||0)+1; st.results=[...(st.results||[]), entry].slice(-5); EXAM_AI_STATE[ex.id]=st;
     // 횟수는 여기 저장돼야 진짜로 깎인다(기기·새로고침 무관) — 한 번 실패하면 잠깐 뒤 다시 시도한다
@@ -2065,6 +2111,15 @@ function examAnalysisHasContent(a){
   return ['weaknesses','studyPlan','strengths','commonMistakes']
     .some(k=>Array.isArray(a[k]) && a[k].some(s=>String(s??'').trim()));
 }
+/** 🏷 내 오답 유형 (v17.3) — 우리가 센 유형 분포(entry.types)와, 새 서버면 AI 의 유형 경향 글(analysis.typeAnalysis). 둘 다 없으면 그리지 않는다 */
+function _examTypesHtml(types, text){
+  const cats=(types?.cats||[]).slice(0,4); text=String(text||'').trim();
+  if(!cats.length && !text) return '';
+  const li=cats.map(c=>{ const subs=(c.subs||[]).slice(0,3).map(x=>escHtml(x.name)+' '+(+x.count||0)).join(' · ');
+    return `<li>${escHtml((c.icon?c.icon+' ':'')+c.name)} <span style="font-weight:700">${+c.count||0}번</span>${subs?` <span style="font-size:12px;color:#6b7280">(${subs})</span>`:''}</li>`; }).join('');
+  return `<div class="em-sec"><b>🏷 내 오답 유형</b>${text?`<div>${escHtml(text)}</div>`:''}${li?`<ul>${li}</ul>
+    <div style="font-size:12px;color:#6b7280">틀린 답 ${+types.wrongTotal||0}개 중 원인을 미리 분석해 둔 ${+types.matched||0}개로 센 거예요.</div>`:''}</div>`;
+}
 function showExamAIResult(ex, entry, isPrev, plain, warn){
   const bg=document.getElementById('exam-modal'), body=document.getElementById('exam-modal-body'); if(!bg||!body) return;
   const close='<button type="button" class="em-close" onclick="document.getElementById(\'exam-modal\').classList.remove(\'show\')">닫기</button>';
@@ -2081,6 +2136,7 @@ function showExamAIResult(ex, entry, isPrev, plain, warn){
     ${a.strengths?.length?`<div class="em-sec"><b>👍 잘하고 있는 것</b>${list(a.strengths)}</div>`:''}
     ${a.weaknesses?.length?`<div class="em-sec"><b>⚠️ 보완할 것</b>${list(a.weaknesses)}</div>`:''}
     ${a.commonMistakes?.length?`<div class="em-sec"><b>🔁 반복되는 실수</b>${list(a.commonMistakes)}</div>`:''}
+    ${_examTypesHtml(entry.types, a.typeAnalysis)}
     ${entry.hits?.length?`<div class="em-sec"><b>🕳 이런 실수에 자주 걸렸어요</b>
       <ul>${entry.hits.map(h=>`<li>${escHtml(h.label)} <span style="font-weight:700">${h.count}번</span>${h.peers?' <span style="font-size:12px;color:#b45309">· 다른 친구들도 많이 하는 실수예요</span>':''}<span style="display:block;font-size:12px;color:#6b7280">${escHtml(h.path)}</span></li>`).join('')}</ul></div>`:''}
     ${a.studyPlan?.length?`<div class="em-sec"><b>📚 시험 전 공부 순서</b>${list(a.studyPlan)}</div>`:''}

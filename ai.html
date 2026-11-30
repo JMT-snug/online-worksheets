@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="3.7">
+<meta name="app-version" content="3.8">
 <script src="site-nav.js?v=1.0"></script>
 <title>AI 분석실 · 수학 학습지+</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1457,23 +1457,27 @@ function drawClassifyResult(){
   const r=classifyResult;
   if(r && r.mode==='review') return drawReviewResult();   // 🔎 검토 결과 (v2.0)
   /* v1.8: 예시에도 문제를 같이 보여 주고(어떤 문제의 오답인지 알아야 유형이 맞는지 판단된다), 같은 오답은 한 줄로 */
-  const ex=l=>{ const rows=mergeTypedItems(l);
-    return rows.slice(0,4).map(r=>{ const q=(WORKSHEETS.find(w=>w.id===r.wsId)?.questions||[]).find(x=>x.id===r.qid); const qt=tidyTex(plainText(q?.text??r.q,600));
+  const ex=(l,all)=>{ const rows=mergeTypedItems(l);   // all: 예시 4개가 아니라 모두 (v3.8 — 제안을 ✅ 정답 인정할 때)
+    return rows.slice(0,all?rows.length:4).map(r=>{ const q=(WORKSHEETS.find(w=>w.id===r.wsId)?.questions||[]).find(x=>x.id===r.qid); const qt=tidyTex(plainText(q?.text??r.q,600));
       return `<div class="small" style="margin-left:22px"><span class="wrong">${esc(r.wrong)}</span>${r.ai?` <span class="badge" style="background:#ede9fe;color:#5b21b6">🕳 예상</span>`:''}${r.freq?` <span class="badge" style="background:var(--red-lt);color:var(--red)">📊 빈출 ${r.freq.students}명</span>`:''} <span class="muted">${esc((WORKSHEETS.find(w=>w.id===r.wsId)?.title||'')+' '+(r.idx+1)+'번')} — ${esc((r.freq?.path)||(r.ai?.path)||'')}</span>
         <div class="muted" style="font-size:12px" title="${esc(qt)}">문제: ${esc(qt.length>90?qt.slice(0,90)+'…':qt)||'(글 없음)'}</div></div>`; }).join('')
-      +(rows.length>4?`<div class="small muted" style="margin-left:22px">… 외 ${rows.length-4}개</div>`:''); };
-  /* v1.1: 새 유형 제안은 「✚ 새 유형으로 만들기」 대신 기존 유형에 넣을 수 있고(p.target), 기존 유형으로 옮길 묶음은 목적지를 바꿀 수 있다(g.target) */
-  const props=r.proposals.map((p,i)=>{ const l=r.toProposal.get(p.key)||[]; const into=!!p.target; return `<div class="qblock">
+      +(!all&&rows.length>4?`<div class="small muted" style="margin-left:22px">… 외 ${rows.length-4}개</div>`:''); };
+  /* v1.1: 새 유형 제안은 「✚ 새 유형으로 만들기」 대신 기존 유형에 넣을 수 있고(p.target), 기존 유형으로 옮길 묶음은 목적지를 바꿀 수 있다(g.target)
+     v3.8: 목록 맨 아래에 ✅ 정답 인정도 — 교사 재신고(스크린샷: AI 가 「정답 판정 오류」라는 새 유형을 제안했는데 이 목록에 정답 인정이 없다).
+     v3.7 까지는 「제안은 예시만 보여 안 보이는 오답까지 정답이 된다」며 뺐던 곳 → 정답 인정을 고르면 그 제안의 오답을 모두 펼쳐 보여 준다.
+     예전엔 유형 목록을 「기존 유형에 넣기」 optgroup 안에 또 넣어 optgroup 이 겹쳤다(HTML 에서 안 되는 꼴) — 바로 늘어놓는다 */
+  const props=r.proposals.map((p,i)=>{ const l=r.toProposal.get(p.key)||[]; const into=!!p.target, acc=isAccCode(p.target); return `<div class="qblock">
     <div class="row"><input type="checkbox" ${p.on?'checked':''} onchange="clProp(${i},'on',this.checked)">
-      <select onchange="clProp(${i},'target',this.value)" title="새 유형을 만들지, 기존 유형에 넣을지">
+      <select onchange="clProp(${i},'target',this.value)" title="새 유형을 만들지, 기존 유형에 넣을지, 실은 맞은 답이면 ✅ 정답 인정(맨 아래)">
         <option value="" ${into?'':'selected'}>✚ 새 유형으로 만들기</option>
-        <optgroup label="↪ 기존 유형에 넣기">${targetOptions('', p.target).replace('<option value="">— 옮길 유형 고르기 —</option>','')}</optgroup></select>
+        ${targetOptions('', p.target, true, '')}</select>
       <span class="badge" style="background:var(--vio-lt);color:var(--violet)">오답 ${l.length}개</span></div>
-    <div class="row" style="margin-top:6px;${into?'opacity:.45':''}"><span class="small muted">${into?'(AI 제안 — 기존 유형에 넣으므로 만들지 않음)':'새 유형'}</span>
+    ${acc?`<div class="small" style="margin-top:6px;color:#15803d">✅ 아래 오답 <b>${l.length}개</b>를 모두 정답으로 인정합니다(유형은 그대로 두어 되돌릴 수 있습니다). ${ACCEPT_HINT}</div>`:''}
+    <div class="row" style="margin-top:6px;${into?'opacity:.45':''}"><span class="small muted">${acc?'(AI 제안 — 정답 인정하므로 새 유형을 만들지 않음)':into?'(AI 제안 — 기존 유형에 넣으므로 만들지 않음)':'새 유형'}</span>
       <select ${into?'disabled':''} onchange="clProp(${i},'cat',this.value)">${TAX.cats.map(c=>`<option value="${c.code}" ${c.code===p.cat?'selected':''}>${c.icon} ${esc(c.name)}</option>`).join('')}</select> ›
       <input type="text" ${into?'disabled':''} value="${esc(p.name)}" onchange="clProp(${i},'name',this.value)" style="width:150px"></div>
     <input type="text" ${into?'disabled':''} value="${esc(p.desc)}" onchange="clProp(${i},'desc',this.value)" style="width:100%;margin-top:6px;${into?'opacity:.45':''}">
-    ${ex(l)}</div>`; }).join('');
+    ${ex(l, acc)}</div>`; }).join('');
   /* v3.6: 기존 유형으로 옮길 묶음도 🔎 검토 결과처럼 오답을 모두 보여 주고 줄마다 체크·「이 오답만 바로 바꾸기」(✅ 정답 인정 포함) —
      예시 4개만 보이면 묶음 목적지를 ✅ 정답 인정으로 바꿨을 때 안 보이는 오답까지 정답이 되므로 */
   const moves=r.toExisting.map((g,gi)=>clGroupHtml(g,gi)).join('');

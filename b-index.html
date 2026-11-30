@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-  <meta name="app-version" content="17.0">
+  <meta name="app-version" content="17.1">
   <script src="site-nav.js?v=1.1" defer></script>
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -641,11 +641,9 @@ header{position:sticky;top:0;z-index:200;background:var(--ink);height:52px;displ
 }
 .ws-list-card{
   background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);
-  padding:14px 16px;cursor:pointer;
-  display:grid;
-  grid-template-columns:40px 1fr auto;
-  grid-template-rows:auto auto;
-  align-items:center;align-content:start;gap:0 12px;
+  padding:12px 16px 12px 18px;cursor:pointer;
+  /* v17.1: 아이콘 칸을 없애고 위에서 아래로 쌓는다 — ID·배지 / 제목(가로 가득) / [교사] 잠금 버튼 / 시험 범위·문항 수 */
+  display:flex;flex-direction:column;gap:3px;
   transition:box-shadow .15s,transform .15s;
   position:relative;overflow:hidden;
 }
@@ -654,21 +652,19 @@ header{position:sticky;top:0;z-index:200;background:var(--ink);height:52px;displ
 .ws-list-card:hover{box-shadow:0 4px 18px rgba(0,0,0,.09);transform:translateY(-1px)}
 .ws-list-card:hover::before{opacity:1}
 .ws-list-card.empty{opacity:.55;cursor:default;pointer-events:none}
-.wslc-icon{width:44px;height:44px;border-radius:10px;
-  display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0;
-  background:var(--acc-lt)}
-.wslc-body{min-width:0;grid-column:2;grid-row:1}
+/* 첫 줄: 학습지 ID(작게) + 오른쪽 끝에 학생용 상태 배지 */
+.wslc-head{display:flex;align-items:center;gap:8px;min-height:14px}
 /* 학습지 ID — 여러 열로 늘어놓았을 때 어느 것이 몇 번째인지 바로 알 수 있게.
    편집기·문항 이미지 파일명에 쓰는 ID와 같은 값이다. */
-.wslc-id{font-size:10px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-  color:var(--ink3);opacity:.8;letter-spacing:.02em;margin-bottom:2px;
+.wslc-id{font-size:9px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  color:var(--ink3);opacity:.7;letter-spacing:.02em;min-width:0;flex:1;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* 열이 좁아지므로 제목은 두 줄까지 접어서 보여준다(한 줄로 자르면 구분이 안 됨) */
-.wslc-title{font-size:15px;font-weight:700;margin-bottom:3px;line-height:1.35;
+/* 제목은 카드 너비를 다 쓴다 — 그래도 길면 두 줄까지 접는다(한 줄로 자르면 구분이 안 됨) */
+.wslc-title{font-size:15px;font-weight:700;line-height:1.35;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .wslc-meta{font-size:12px;color:var(--ink3)}
-.wslc-icon{grid-column:1;grid-row:1/3;align-self:center;font-size:22px;width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
-.teacher-cls-row{display:flex;flex-wrap:wrap;gap:4px;padding-top:6px;grid-column:1/4;grid-row:2;align-items:center}
+.wslc-meta:empty{display:none}
+.teacher-cls-row{display:flex;flex-wrap:wrap;gap:4px;padding:3px 0 1px;align-items:center}
 .cls-tog{padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;border:1.5px solid var(--accent);color:var(--accent);background:transparent;cursor:pointer;transition:all .15s;font-family:inherit}
 .cls-tog:hover{opacity:.8}
 /* 잠금=빨강 / 열림=초록 (두 상태 모두 완료율 따라 왼쪽부터 채움: <30% 없음, 30~50% 1/3, 50~80% 2/3, 80%↑ 전체) */
@@ -699,7 +695,7 @@ header{position:sticky;top:0;z-index:200;background:var(--ink);height:52px;displ
 .cls-tog.cls-mini{padding:2px 7px;font-size:10px;border-radius:9px}
 .teacher-ws-note{font-size:11px;color:var(--ink3);margin-left:auto;white-space:nowrap}
 .wslc-badge{font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;
-  grid-column:3;grid-row:1;align-self:start;white-space:nowrap}
+  margin-left:auto;flex-shrink:0;white-space:nowrap}
 /* 단원 셀 배지 (학습지 수) */
 .unit-ws-badge{position:absolute;top:8px;right:8px;
   font-size:10px;font-weight:700;padding:2px 6px;border-radius:8px;
@@ -3172,11 +3168,11 @@ function showUnitPage(unit) {
       // 학생 화면은 잠금 여부를 표시하지 않는다 — 누를 때 startQuiz/startReviewQuiz 에서 서버 값으로 판정 (v10.1)
 
       let badgeHtml = "";
-      const tPrev = isTeacher ? ' · 교사 미리보기' : '';
-      const unlockedCnt = isLocked ? Object.values(ws.unlockedClasses||{}).filter(Boolean).length : 0;
       const reviewCompletions = ws.type==="review" ? (prog?.completions||0) : 0;
-      if(isLocked && isTeacher) badgeHtml=`<span class="wslc-badge" style="background:#fef3c7;color:#b45309">🔒 잠금${unlockedCnt?` · ${unlockedCnt}반 해제`:''}${tPrev}</span>`;
-      else if(isDraft) badgeHtml=`<span class="wslc-badge" style="background:#f1f5f9;color:#64748b">📝 준비 중${tPrev}</span>`;
+      /* v17.1: 교사 카드엔 우상단 상태 배지를 달지 않는다 — 잠금·해제는 아래 버튼 줄이 그대로 보여 주고,
+         교사 미리보기는 기록을 남기지 않아 「미시작」·「복습 가능」 같은 진도 배지도 뜻이 없다(교사 요청 2026-11-30) */
+      if(isTeacher) badgeHtml="";
+      else if(isDraft) badgeHtml=`<span class="wslc-badge" style="background:#f1f5f9;color:#64748b">📝 준비 중</span>`;
       else if(ws.type==="review") badgeHtml = reviewCompletions>0
         ? `<span class="wslc-badge s-done">✅ ${reviewCompletions}회 완료</span>`
         : `<span class="wslc-badge" style="background:var(--acc-lt);color:var(--accent)">🔁 복습 가능</span>`;
@@ -3190,11 +3186,14 @@ function showUnitPage(unit) {
       const inExam = !!EXAM_WS[ws.id];   // 📝 시험 범위 (v8.78)
       const card = document.createElement("div");
       card.className = "ws-list-card" + (empty?" empty":"") + (inExam?" exam-range":"");
+      /* v17.1 카드 차례: (작은) 학습지 ID [+ 학생은 상태 배지] → 제목(가로 가득) → [교사] 잠금 버튼 줄 → 시험 범위(시험 기간만)·문항 수
+         왼쪽 📄 아이콘은 뺐다 — 제목이 카드 너비를 다 쓰게(교사 요청 2026-11-30) */
       card.innerHTML = `
-        <div class="wslc-icon" style="background:${gc}18;color:${gc}">📄</div>
-        <div class="wslc-body">
+        <div class="wslc-head">
           <div class="wslc-id">${escHtml(ws.id||'')}</div>
-          <div class="wslc-title">${(window._newGradeWs&&window._newGradeWs.has(ws.id))?'<span class="notif-dot-in" title="새 채점 결과"></span>':''}${ws.title}</div>
+          ${badgeHtml}
+        </div>
+        <div class="wslc-title">${(window._newGradeWs&&window._newGradeWs.has(ws.id))?'<span class="notif-dot-in" title="새 채점 결과"></span>':''}${ws.title}</div>
           <div class="wslc-meta">${inExam?'<span class="exam-chip">📝 시험 범위</span>':''}${ws.type==="review"
               ? (reviewCompletions>0
                   ? `🔁 ${reviewCompletions}회 완료 · 평균 정답률 ${prog.sumTotal?Math.round((prog.sumCorrect||0)/prog.sumTotal*100):0}%`
@@ -3202,9 +3201,7 @@ function showUnitPage(unit) {
               : ws.type==="exam"
               ? `📝 시험지 · ${ws.questions.length}문항${ws.timeLimit?` · ${ws.timeLimit}분`:''}${done?' · 완료':inProg?` · 진행 중`:''}`
               : ws.questions.length+"문제"+(done?` · 완료`:gState==='wrong'?` · 그래프 오답 — 다시 그려 제출`:gState==='wait'?` · 그래프 선생님 채점 대기`:inProg?` · ${prog.answeredCount||0}/${prog.totalCount||ws.questions.length} 정답`:"")}
-          </div>
-        </div>
-        ${badgeHtml}`;
+        </div>`;
 
       // 교사 UI: 전체 잠금 버튼 + 학급별 잠금/진도 3단계 버튼
       if(isTeacher){
@@ -3257,15 +3254,9 @@ function showUnitPage(unit) {
           loadingSpan.textContent='⏳ 학급 정보 로드 중…';
           row.appendChild(loadingSpan);
         }
-        // 파트 있는 학습지: 안내만 표시 (파트별 해제는 학습지를 열어서 진행)
-        const wsPartList=getParts(ws);
-        if(wsPartList){
-          const hint=document.createElement('span');
-          hint.style.cssText='font-size:10px;color:#4338ca;font-weight:600';
-          hint.textContent=`🧩 ${wsPartList.length}개 파트 (반 해제 시 첫 파트 열림 · 나머지는 학습지 안에서)`;
-          row.appendChild(hint);
-        }
-        card.appendChild(row);
+        // v17.1: 파트 안내 줄(🧩 N개 파트…)은 뺐다 — 파트별 해제는 지금처럼 학습지를 열어서 한다(교사 요청 2026-11-30)
+        // 잠금 버튼 줄은 제목 바로 아래, 시험 범위·문항 수 줄보다 위에 둔다
+        card.insertBefore(row, card.querySelector('.wslc-meta'));
       }
       if(!empty) card.addEventListener("click", ()=> ws.type==="review" ? startReviewQuiz(ws) : startQuiz(ws));
       grid.appendChild(card);

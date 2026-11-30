@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-  <meta name="app-version" content="17.1">
+  <meta name="app-version" content="17.2">
   <script src="site-nav.js?v=1.1" defer></script>
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -1588,6 +1588,7 @@ async function loadDash() {
     if(g===null) g=detectGrade();
     curGrade=g;
   }
+  { const lg=studentGradeLock(); if(lg) curGrade=lg; }   // v17.2: 학번으로 학년이 정해진 학생은 그 학년만
   renderGradeTabs();
   renderCards();
 }
@@ -1656,7 +1657,31 @@ function detectGrade(){
   console.log('[학년 자동 판정]', g===0?'전체':g+'학년', '←', why);
   return g;
 }
+/* 🔒 학생은 자기 학년 학습지만 (v17.2, 교사 요청 2026-11-30 「학생들은 해당 학년 학습지만 볼 수 있게」)
+   학번(숫자 5개 아이디)으로 학년이 정해지는 학생만 묶는다 — 학번을 못 읽는 계정(시험용 등)은 「최근 접속·1학년」 추측이라
+   잘못 묶으면 자기 학년을 못 보게 되므로 예전처럼 학년 버튼을 그대로 둔다. 교사는 해당 없음(null).
+   묶인 학생: 학년 버튼은 자기 학년 하나만(누를 수 없음) · 다른 학년 단원/학습지는 새로고침 복원·알림 바로가기로도 열리지 않는다(화면 단의 제한 — 규칙은 그대로). */
+function studentGradeLock(){
+  if(!user || isTeacherAcct()) return null;
+  const g=gradeFromStudentId(user.email);
+  return GRADES.includes(g) ? g : null;
+}
+function wsGradeOf(ws){
+  const id=(ws&&ws._reviewBase&&ws._reviewBase.unitId)||(ws&&ws.unitId);
+  const u=id && UNITS.find(x=>x.id===id);
+  return u ? u.grade : null;
+}
+/* 다른 학년 학습지면 알리고 true — 학년을 모르는 학습지(단원 없음)는 막지 않는다 */
+function gradeBlocked(ws){
+  const lg=studentGradeLock(); if(!lg) return false;
+  const g=wsGradeOf(ws);
+  if(g===null || g===lg) return false;
+  try{ sessionStorage.removeItem('lastQuizWsId'); }catch(e){}
+  alert(`${lg}학년 학습지만 열 수 있어요.`);
+  return true;
+}
 function setGrade(g){
+  const lg=studentGradeLock(); if(lg) g=lg;
   curGrade=GRADES.includes(g)?g:0;
   try{ sessionStorage.setItem('dashGrade', String(curGrade)); }catch(e){}
   renderGradeTabs();
@@ -1666,10 +1691,16 @@ window.setGrade=setGrade;
 function renderGradeTabs(){
   const box=document.getElementById('grade-tabs'); if(!box) return;
   const cur=curGrade??0;
+  const lg=studentGradeLock();
+  const sub=document.getElementById('dash-sub');
+  if(lg){   // 묶인 학생: 자기 학년 표시 하나만
+    box.innerHTML=`<span class="grade-tab g${lg} on" style="cursor:default">${lg}학년</span>`;
+    if(sub) sub.textContent=`${lg}학년 단원이에요.`;
+    return;
+  }
   box.innerHTML=[1,2,3,0].map(g=>
     `<button type="button" class="grade-tab g${g}${cur===g?' on':''}" data-g="${g}">${g?g+'학년':'전체'}</button>`).join('');
   box.querySelectorAll('.grade-tab').forEach(b=>b.addEventListener('click',()=>setGrade(+b.dataset.g)));
-  const sub=document.getElementById('dash-sub');
   if(sub) sub.textContent = cur ? `${cur}학년 단원이에요. 다른 학년은 위 버튼으로 바꿀 수 있어요.` : '학습할 단원을 선택하세요.';
 }
 
@@ -3138,6 +3169,8 @@ function escHtml(t){
 }
 
 function showUnitPage(unit) {
+  // v17.2: 학년이 묶인 학생은 다른 학년 단원을 열지 않는다(새로고침 복원 등) — 단원 목록에 그대로 둔다
+  { const lg=studentGradeLock(); if(lg && unit && unit.grade!==lg){ try{ sessionStorage.removeItem('lastUnit'); }catch(e){} return; } }
   window._currentUnit = unit;
   try{ sessionStorage.setItem('lastUnit', JSON.stringify(unit)); }catch(e){}
   _saveLastUnitGrade(unit.grade); // 다음 로그인의 「최근 접속한 학습지 학년」 판정용
@@ -3234,7 +3267,8 @@ function showUnitPage(unit) {
             if(fill===3) doneCnt++;
             const btn=document.createElement('button');
             btn.className=`cls-tog ${clsLocked?'cls-locked':'cls-open'} fill-${fill}`;
-            btn.textContent=(clsLocked?'🔒 ':'')+name.replace(/\d+\//,'').replace('학년 ','학년\n');
+            // v17.2: 버튼엔 반만(「1반」) — 학년은 단원 자체가 정해 주므로 뺐다(교사 요청 2026-11-30). 마우스를 올리면 전체 이름
+            btn.textContent=(clsLocked?'🔒 ':'')+name.replace(/\d+\//,'').replace(/^.*학년\s*/,'');
             const mine=canManageClass(name); // 담당 교사는 자기 학급만 조작 가능
             btn.title=mine?`${name}: ${clsLocked?'잠금':'열림'} · 완료율 ${rate}% — 클릭하면 ${clsLocked?'해제':'잠금'}`:`${name}: 담당 학급이 아닙니다 (조회만 가능)`;
             if(!mine){ btn.style.opacity='.35'; btn.style.cursor='default'; }
@@ -3806,6 +3840,7 @@ function reviewUsable(q){
    접속 시점에 curriculum 전체를 다시 읽어오므로, 잠금 해제·학습지 추가가
    따로 손대지 않아도 다음 접속(또는 '다시 풀기')에 바로 반영된다. */
 async function startReviewQuiz(ws){
+  if(gradeBlocked(ws)) return;   // v17.2: 학년이 묶인 학생은 자기 학년 학습지만
   let sourceDocs;
   try{
     const snap=await getDocs(collection(db,'curriculum'));
@@ -3879,7 +3914,8 @@ function examQuestion(q){
 
 let _activeWsId=null;
 async function startQuiz(ws) {
-  if(!ws._reviewBase) await refreshWsFresh(ws);   // 목록 클릭·새로고침 복원·알림 바로가기 모두 여기서 최신 잠금(v10.1)·최신 문항(v14.10) 확인
+  if(gradeBlocked(ws)) return;   // v17.2: 학년이 묶인 학생은 자기 학년 학습지만(새로고침 복원·알림 바로가기 포함)
+  if(!ws._reviewBase) await refreshWsFresh(ws);  // 목록 클릭·새로고침 복원·알림 바로가기 모두 여기서 최신 잠금(v10.1)·최신 문항(v14.10) 확인
   if(wsBlockedFor(ws, user?.email)){ wsBlockedAlert(ws); return; }
   _activeWsId=ws.id; _wsIsCompleted=false; _reviewAttemptSaved=false;
   try{ sessionStorage.setItem('lastQuizWsId', ws.id); }catch(e){}

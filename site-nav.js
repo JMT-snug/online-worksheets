@@ -1,10 +1,11 @@
-/* site-nav.js — 모든 페이지 헤더의 「이동 ▾」 드롭다운 (v1.1, 2026-09-30)
+/* site-nav.js — 모든 페이지 헤더의 「이동 ▾」 드롭다운 (v1.2, 2026-12-04)
+ *
+ * v1.2: b- 판(b-index·b-teacher·b-edit, 베타 시험용 복사본)을 저장소에서 지워(교사 결정 2026-12-04 — 배포 전 자체 검사로 대신)
+ *       b- 판끼리 이동하던 prefix()·b 표시를 뺐다. 일반 파일에서 열었을 때의 동작은 v1.1 과 같다.
  *
  * 새 페이지를 만들면 아래 SITE_PAGES 에 한 줄만 넣으면 된다 — 모든 페이지 헤더에 자동으로 나타난다.
  *   id    : 페이지 구분자. 각 페이지 헤더의 <span id="site-nav" data-current="id"> 와 맞춘다.
  *   file  : 배포 파일명(버전 없는 이름).
- *   b     : true 면 b-판(b-index.html 등)이 있는 화면 — b-*.html 에서 열었으면 이 화면으로도 b- 판끼리 이동한다.
- *           (b:true 가 없는 화면은 b- 판이 저장소에 없으므로 늘 일반 파일명으로 간다)
  *   group : 메뉴 안의 묶음 제목(나온 순서대로 묶인다).
  *   role  : 'all'(학생 포함 모두) · 'teacher'(담당 교사 포함 교사) · 'base'(기본 교사만)
  *   ws    : true 면 학습지에서 넘어갈 때 ?ws=학습지ID 를 붙인다 (SiteNav.setWs).
@@ -19,10 +20,10 @@
  */
 (function(){
   var SITE_PAGES = [
-    { id:'index',   file:'index.html',   b:true, icon:'📘', label:'학습지',  group:'학습',      role:'all',     desc:'학습지 풀기' },
-    { id:'teacher', file:'teacher.html', b:true, icon:'📊', label:'관리',    group:'수업 관리', role:'teacher', desc:'학급·학습지·성적 관리', ws:true },
+    { id:'index',   file:'index.html',   icon:'📘', label:'학습지',  group:'학습',      role:'all',     desc:'학습지 풀기' },
+    { id:'teacher', file:'teacher.html', icon:'📊', label:'관리',    group:'수업 관리', role:'teacher', desc:'학급·학습지·성적 관리', ws:true },
     { id:'scoring', file:'scoring.html', icon:'✍️', label:'채점',    group:'수업 관리', role:'teacher', desc:'그래프 수동 채점',      ws:true },
-    { id:'edit',    file:'edit.html',    b:true, icon:'✏️', label:'편집',    group:'수업 관리', role:'teacher', desc:'학습지 편집기',         ws:true },
+    { id:'edit',    file:'edit.html',    icon:'✏️', label:'편집',    group:'수업 관리', role:'teacher', desc:'학습지 편집기',         ws:true },
     { id:'ai',      file:'ai.html',      icon:'🤖', label:'AI 분석', group:'수업 관리', role:'teacher', desc:'예상·빈출 오답, 학생 성취 분석' },
     { id:'qna',     file:'qna.html',     icon:'💬', label:'질문',    group:'소통',      role:'all',     desc:'학생 질문 답변', descStudent:'내 질문과 선생님 답변' },
     { id:'report',  file:'report.html',  icon:'🚨', label:'신고',    group:'소통',      role:'base',    desc:'오류 신고 목록 (기본 교사 전용)' }
@@ -55,8 +56,6 @@
     '@media(max-width:520px){.sn-btn .sn-cur-lbl{display:none}.sn-panel{position:fixed;top:52px;right:8px;left:8px;min-width:0}}';
 
   function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
-  // b-index.html 처럼 b- 판에서 열었으면 이동도 b- 판끼리 한다
-  function prefix(){ return /(^|\/)b-[^\/]*$/.test(location.pathname) ? 'b-' : ''; }
 
   function visible(){
     if(state.role == null || !(state.role in RANK)) return [];
@@ -77,12 +76,12 @@
     if(!others.length){ host.innerHTML = ''; host.style.display = 'none'; return; }
     host.style.display = '';
     var curPage = SITE_PAGES.filter(function(p){ return p.id === cur; })[0];
-    var pre = prefix(), qs = state.ws ? '?ws=' + encodeURIComponent(state.ws) : '';
+    var qs = state.ws ? '?ws=' + encodeURIComponent(state.ws) : '';
     var html = '', lastGroup = null;
     pages.forEach(function(p){
       if(p.group !== lastGroup){ html += '<div class="sn-group">' + esc(p.group) + '</div>'; lastGroup = p.group; }
       var isCur = p.id === cur;
-      var href = (p.b ? pre : '') + p.file + (p.ws ? qs : '');
+      var href = p.file + (p.ws ? qs : '');
       html += (isCur ? '<div class="sn-item cur" aria-current="page">' : '<a class="sn-item" role="menuitem" href="' + esc(href) + '">') +
         '<span class="sn-ico">' + p.icon + '</span>' +
         '<span class="sn-txt"><span class="sn-lbl">' + esc(p.label) + '</span><span class="sn-desc">' + esc(isStudent && p.descStudent ? p.descStudent : p.desc) + '</span></span>' +

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="7.0">
+<meta name="app-version" content="7.1">
 <script src="site-nav.js?v=1.0"></script>
 <title>교사 관리 · 수학 학습지+</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -61,6 +61,18 @@ header{position:sticky;top:0;z-index:200;background:var(--ink);height:52px;displ
 .sb-count{font-size:11px;color:var(--ink3);font-family:'DM Mono',monospace;margin-left:auto}
 .content{flex:1;padding:28px 32px;min-width:0}
 .pg-title{font-size:22px;font-weight:900;margin-bottom:4px}
+/* 메뉴 안 내부 탭 (v7.1) — 사이드바 메뉴 하나에 화면이 여럿이면 #content 위에 탭 줄 */
+.inner-tabs{display:flex;gap:2px;border-bottom:1.5px solid var(--rule);margin-bottom:22px;flex-wrap:wrap}
+.inner-tab{padding:9px 16px;font-size:13px;font-family:inherit;font-weight:600;color:var(--ink3);background:none;border:none;border-bottom:2.5px solid transparent;margin-bottom:-1.5px;cursor:pointer}
+.inner-tab:hover{color:var(--ink2)}
+.inner-tab.active{color:var(--accent);border-bottom-color:var(--accent)}
+.xp-table{border-collapse:collapse;width:100%;font-size:13px}
+.xp-table th{font-size:12px;color:var(--ink3);font-weight:700;padding:7px 8px;border-bottom:1.5px solid var(--rule);text-align:center;white-space:nowrap;background:var(--paper);position:sticky;top:0;z-index:1}
+.xp-table td{padding:6px 8px;border-bottom:1px solid var(--rule);text-align:center;white-space:nowrap}
+.xp-table td.l,.xp-table th.l{text-align:left}
+.xp-ok{color:#15803d;background:#dcfce7;font-weight:700}
+.xp-no{color:#b91c1c;background:#fee2e2;font-weight:700}
+.xp-part{color:#854d0e;background:#fef9c3;font-weight:700}
 .pg-sub{color:var(--ink3);font-size:13px;margin-bottom:24px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .sum-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-bottom:24px}
 .sum-card{background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:18px}
@@ -191,7 +203,7 @@ select:focus,input:focus{outline:none;border-color:var(--accent)}
 <div id="app">
   <div class="layout">
     <nav class="sidebar" id="sidebar"></nav>
-    <div class="content" id="content"><div class="loading">데이터 불러오는 중…</div></div>
+    <div class="content"><div class="inner-tabs" id="inner-tabs" style="display:none"></div><div id="content"><div class="loading">데이터 불러오는 중…</div></div></div>
   </div>
 </div>
 <div id="img-modal" class="img-modal-bg" style="display:none" onclick="closeModal(event)">
@@ -497,16 +509,37 @@ const GRADE_LABEL={1:"🔵 1학년",2:"🟢 2학년",3:"🔴 3학년"};
 const sbGradeOpen={1:true,2:true,3:true};
 const sbUnitOpen={};
 
+/* ══════════ 메뉴 묶음 + 내부 탭 (teacher v7.1, 교사 요청 2026-12-04) ══════════
+   사이드바 메뉴를 다섯 묶음으로 줄이고, 묶음 안의 화면은 #content 위 탭 줄(#inner-tabs)로 오간다.
+   · 사이드바 묶음을 누르면 그 묶음에서 마지막으로 본 탭으로 (처음엔 첫 탭).
+   · 학생 상세(stu:…)는 「진도율 조회 › 학생별 진도율」 탭에 속한 화면으로 본다.
+   · 탭 줄은 selView 로 그린다 — selView 를 바꾸는 render 함수는 syncInnerTabs() 를 부른다(buildSidebar 도 부름). */
+const MENU_GROUPS=[
+  {id:'overview', label:'📊 전체 현황', tabs:[{view:'overview', label:'전체 현황'}]},
+  {id:'accounts', label:'👥 계정 관리', tabs:[{view:'classes', label:'🏫 학급 관리'},{view:'teachers', label:'👩‍🏫 교사 권한 부여'}]},
+  {id:'progress', label:'📈 진도율 조회', tabs:[{view:'classmatrix', label:'🏫 학급별 완료 학생 수'},{view:'students', label:'👤 학생별 진도율'}]},
+  {id:'notices',  label:'📢 공지', tabs:[{view:'notices', label:'공지'}]},
+  {id:'exam',     label:'📝 시험 기간', tabs:[{view:'exam', label:'⚙️ 시험 기간 설정'},{view:'examprog', label:'📊 시험 범위 진도율'}]},
+];
+const menuLastTab={};   // 묶음 id → 마지막으로 본 탭 view
+function _tabViewOf(view){ return String(view||'').startsWith('stu:') ? 'students' : view; }
+function menuGroupOf(view){ const v=_tabViewOf(view); return MENU_GROUPS.find(g=>g.tabs.some(t=>t.view===v))||null; }
+function syncInnerTabs(){
+  const el=document.getElementById('inner-tabs'); if(!el) return;
+  const gr=menuGroupOf(selView);
+  if(!gr || gr.tabs.length<2){ el.innerHTML=''; el.style.display='none'; return; }
+  const cur=_tabViewOf(selView);
+  menuLastTab[gr.id]=cur;
+  el.style.display='';
+  el.innerHTML=gr.tabs.map(t=>`<button class="inner-tab ${t.view===cur?'active':''}" onclick="navigate('${t.view}')">${t.label}</button>`).join('');
+}
+
 function buildSidebar(){
   const nav=document.getElementById("sidebar");
+  const grNow=menuGroupOf(selView)?.id;
   let h=`
     <div class="sb-section">메뉴</div>
-    <div class="sb-item ${selView==='overview'?'active':''}" data-view="overview">📊 전체 현황</div>
-    <div class="sb-item ${selView==='students'||selView.startsWith('stu:')?'active':''}" data-view="students">👤 학생별 조회</div>
-    <div class="sb-item ${selView==='classmatrix'?'active':''}" data-view="classmatrix">📊 반별 비교</div>
-    <div class="sb-item ${selView==='classes'?'active':''}" data-view="classes">🏫 학급 관리</div>
-    <div class="sb-item ${selView==='exam'?'active':''}" data-view="exam">📝 시험 대비 설정</div>
-    <div class="sb-item ${selView==='notices'?'active':''}" data-view="notices">📢 학생 공지</div>
+    ${MENU_GROUPS.map(gr=>`<div class="sb-item ${grNow===gr.id?'active':''}" data-group="${gr.id}">${gr.label}</div>`).join('')}
     <div style="border-top:1px solid var(--rule);margin:8px 0 4px"></div>
     <div class="sb-item" onclick="migrateWsIds()" style="color:#f59e0b;font-size:12px">🔧 학습지 ID 정리</div>
     <div class="sb-item" onclick="migrateQuestionIds()" style="color:#f59e0b;font-size:12px">🔧 문항 ID 정리</div>
@@ -549,8 +582,12 @@ function buildSidebar(){
     h+=`</div>`;
   });
   nav.innerHTML=h;
-  nav.querySelectorAll(".sb-item[data-view]").forEach(el=>{
-    el.addEventListener("click",()=>navigate(el.dataset.view));
+  syncInnerTabs();
+  nav.querySelectorAll(".sb-item[data-group]").forEach(el=>{
+    el.addEventListener("click",()=>{
+      const gr=MENU_GROUPS.find(g=>g.id===el.dataset.group); if(!gr) return;
+      navigate(menuLastTab[gr.id]||gr.tabs[0].view);
+    });
   });
   nav.querySelectorAll(".sb-ws-item[data-view]").forEach(el=>{
     el.addEventListener("click",()=>navigate(el.dataset.view));
@@ -585,7 +622,9 @@ function navigate(view){
   buildSidebar();
   if(view==="overview") renderOverview();
   else if(view==="classes") renderClasses();
+  else if(view==="teachers") renderTeachers();
   else if(view==="exam") renderExamSettings();
+  else if(view==="examprog") renderExamProgress();
   else if(view==="notices") renderNotices();
   else if(view==="comparison") renderComparison();
   else if(view==="students") renderStudents();
@@ -923,7 +962,7 @@ function renderClassMatrix(){
 }
 
 function renderStudents(){
-  selView="students";
+  selView="students"; syncInnerTabs();
   const list=studentList();
   let students=[...list];
   // 학급 필터
@@ -994,7 +1033,7 @@ window.renderStudents=renderStudents;
 
 // ── 학생 상세: 한 학생의 모든 학습지 ──
 function renderStudentDetail(uid){
-  selView="stu:"+uid;
+  selView="stu:"+uid; syncInnerTabs();
   const wsMap=allData[uid]||{};
   const recs=Object.values(wsMap);
   const any=recs.find(r=>r.studentName)||recs[0]||{};
@@ -1114,8 +1153,14 @@ function examStatusLabel(ex){
   if(t>ex.end)   return `<span style="color:var(--ink3)">✅ 기간 종료 (학생 화면에서 사라짐)</span>`;
   return `<span style="color:#b45309;font-weight:700">🔔 시험기간 중 — 학생 화면에 표시되는 중</span>`;
 }
+/* 학년 버튼 줄 — ⚙️ 시험 기간 설정 · 📊 시험 범위 진도율 두 탭이 같은 학년 선택(examSelGrade)을 쓴다 */
+function _examGradeBtns(g){
+  return `<div style="display:flex;gap:6px;margin-bottom:16px">
+    ${[1,2,3].map(x=>`<button class="btn-sm ${x===g?'btn-sm-accent':''}" onclick="examSelectGrade(${x})">${GRADE_LABEL[x]}${examConfig.exams[String(x)]?' ●':''}</button>`).join('')}
+  </div>`;
+}
 async function renderExamSettings(){
-  selView="exam";
+  selView="exam"; syncInnerTabs();
   const content=document.getElementById("content");
   content.innerHTML='<div class="loading">시험 설정 불러오는 중…</div>';
   if(!examConfig) await loadExamConfig();
@@ -1125,13 +1170,11 @@ async function renderExamSettings(){
   const ex=examConfig.exams[String(g)]||null;
   const sel=new Set((ex&&ex.wsIds)||[]);
   const units=UNITS.filter(u=>u.grade===g);
-  let h=`<div class="pg-title">📝 시험 대비 설정</div>
+  let h=`<div class="pg-title">⚙️ 시험 기간 설정</div>
   <div class="pg-sub">${ro
     ?'시험기간·범위는 기본 교사만 바꿀 수 있습니다. 여기서는 확인만 가능합니다.'
     :'학년별로 시험기간과 범위 학습지를 정하면, 그 기간 동안 학생 화면에 📝 시험 범위 표시와 🤖 AI 학습 진단 버튼이 나타납니다.'}</div>
-  <div style="display:flex;gap:6px;margin-bottom:16px">
-    ${[1,2,3].map(x=>`<button class="btn-sm ${x===g?'btn-sm-accent':''}" onclick="examSelectGrade(${x})">${GRADE_LABEL[x]}${examConfig.exams[String(x)]?' ●':''}</button>`).join('')}
-  </div>
+  ${_examGradeBtns(g)}
   <div style="background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:18px;margin-bottom:20px">
     <div class="card-title" style="margin-bottom:12px">${g}학년 시험 ${ex?'<span style="font-size:12px;font-weight:500;margin-left:8px">'+examStatusLabel(ex)+'</span>':''}</div>
     <div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px;margin-bottom:10px;max-width:760px">
@@ -1212,7 +1255,153 @@ window.examSyncLockRow=function(){
   if(note) note.textContent=on?'↳ 🔒를 켜 두면 「모두 완료」에 복습 학습지 1회 이상 완료가 포함되므로 이 조건은 저절로 충족됩니다 — 따로 켤 필요가 없습니다.':'';
 };
 function escapeAttr(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); }
-window.examSelectGrade=function(g){ examSelGrade=g; renderExamSettings(); };
+window.examSelectGrade=function(g){ examSelGrade=g; if(selView==='examprog'){ examProgCls='all'; renderExamProgress(); } else renderExamSettings(); };
+
+/* ══════════ 📊 시험 범위 진도율 (teacher v7.1 — 「시험 기간」 묶음의 두 번째 탭) ══════════
+   config/exam 의 학년별 범위(wsIds)를 그 학년 학급 명단의 학생마다 본다.
+   · 일반 학습지(시험지 포함): 완료 여부 — isRecDone (진도율 화면과 같은 기준)
+   · 🔁 복습 학습지: 완료 횟수(completions) — 1회 이상이면 완료 (index examWsDone · AI 진단 조건과 같은 규칙)
+   명단이 기준이라 아직 아무것도 안 푼 학생도 0 으로 나온다(allData 에는 기록이 있는 학생만 있다).
+   학년도가 여럿이면 가장 최근 학년도 학급을 기본으로, 고를 수 있게 한다. */
+let examProgCls='all', examProgFilter='all', examProgYear=null;
+function _examProgData(g){
+  const ex=examConfig.exams[String(g)]||null;
+  if(!ex) return {ex:null};
+  const rangeWs=(ex.wsIds||[]).map(id=>WORKSHEETS.find(w=>w.id===id)).filter(Boolean);
+  const reviewWs=rangeWs.filter(w=>w.type==='review');
+  const regularWs=rangeWs.filter(w=>w.type!=='review');
+  const gradeClasses=Object.values(classes).filter(c=>String(c.grade)===String(g));
+  const years=[...new Set(gradeClasses.map(c=>String(c.year)))].sort().reverse();
+  const year=years.includes(String(examProgYear))?String(examProgYear):years[0];
+  const clsList=gradeClasses.filter(c=>String(c.year)===year)
+    .sort((a,b)=>(parseInt(a.classNum,10)||0)-(parseInt(b.classNum,10)||0));
+  const uidByEmail={};   // allData 열쇠(이메일)를 소문자로 찾는다 — 명단은 소문자로 저장
+  Object.keys(allData).forEach(uid=>{ uidByEmail[String(uid).toLowerCase()]=uid; });
+  const rows=[];
+  clsList.forEach(c=>{
+    [...(c.students||[])].sort().forEach(email=>{
+      const e=String(email).toLowerCase();
+      const uid=uidByEmail[e]||null;
+      const m=(uid&&allData[uid])||{};
+      const name=(Object.values(m).find(r=>r&&r.studentName)||{}).studentName||'';
+      const regDone=regularWs.map(w=>isRecDone(m[w.id]));
+      const revCnt=reviewWs.map(w=>(m[w.id]?.completions)||0);
+      const regN=regDone.filter(Boolean).length;
+      const revOk=revCnt.every(n=>n>=1);
+      const regOk=regN===regularWs.length;
+      rows.push({cls:c, email:e, id:e.replace(STUDENT_DOMAIN,''), name, uid, regDone, regN, revCnt, revOk, regOk, allOk:revOk&&regOk});
+    });
+  });
+  return {ex, rangeWs, reviewWs, regularWs, years, year, clsList, rows};
+}
+function _examProgFiltered(D){
+  return D.rows.filter(r=>(examProgCls==='all'||String(r.cls.classNum)===String(examProgCls))
+    && (examProgFilter==='all' || (examProgFilter==='review'&&!r.revOk) || (examProgFilter==='range'&&!r.allOk)));
+}
+/* 복습 학습지 열 이름 — 자동 생성 복습은 제목이 모두 「🔁 단원 복습」이라 단원 이름으로 구분한다 */
+function _examRevLabel(ws){ return (UNIT_MAP[ws.unitId]?.title)||String(ws.title||'').replace(/^\s*🔁\s*/,''); }
+async function renderExamProgress(){
+  selView="examprog"; syncInnerTabs();
+  const content=document.getElementById("content");
+  content.innerHTML='<div class="loading">시험 범위 불러오는 중…</div>';
+  if(!examConfig) await loadExamConfig();
+  if(selView!=="examprog") return;
+  const g=examSelGrade;
+  const D=_examProgData(g);
+  let h=`<div class="pg-title">📊 시험 범위 진도율</div>
+  <div class="pg-sub">「⚙️ 시험 기간 설정」에서 고른 범위 학습지를 학생마다 얼마나 했는지 봅니다. 학급 명단 기준이라 아직 하나도 안 푼 학생도 나옵니다.</div>
+  ${_examGradeBtns(g)}`;
+  const box=s=>`<div style="background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:18px;color:var(--ink3);font-size:14px">${s}</div>`;
+  if(!D.ex){ content.innerHTML=h+box(`${g}학년은 시험 설정이 없습니다. 「⚙️ 시험 기간 설정」 탭에서 시험 기간과 범위를 먼저 정하세요.`); return; }
+  if(!D.rangeWs.length){ content.innerHTML=h+box(`${escapeAttr(D.ex.title||'')} — 범위 학습지가 비어 있습니다.`); return; }
+  if(!D.clsList.length){ content.innerHTML=h+box(`${g}학년 학급이 없습니다. 「👥 계정 관리 › 🏫 학급 관리」에서 학급 명단을 먼저 등록하세요.`); return; }
+  const rows=_examProgFiltered(D);
+  const inCls=D.rows.filter(r=>examProgCls==='all'||String(r.cls.classNum)===String(examProgCls));
+  const nRev=inCls.filter(r=>r.revOk).length, nAll=inCls.filter(r=>r.allOk).length, nTot=inCls.length;
+  const pct=n=>nTot?Math.round(n/nTot*100):0;
+  const chipBtn=(on,label,js)=>`<button class="btn-sm ${on?'btn-sm-accent':''}" onclick="${js}">${label}</button>`;
+  // 시험 정보 + 조작 줄
+  h+=`<div style="background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:16px 18px;margin-bottom:16px">
+    <div class="card-title" style="margin-bottom:6px">${escapeAttr(D.ex.title||g+'학년 시험')} <span style="font-size:12px;font-weight:500;margin-left:8px">${examStatusLabel(D.ex)}</span></div>
+    <div style="font-size:12px;color:var(--ink3);margin-bottom:12px">${D.ex.start||''} ~ ${D.ex.end||''} · 범위 학습지 ${D.regularWs.length}개 + 🔁 복습 학습지 ${D.reviewWs.length}개</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+      ${D.years.length>1?`<select onchange="examProgSet('year',this.value)" style="padding:5px 8px;border:1.5px solid var(--rule);border-radius:7px;font-family:inherit;font-size:13px">${D.years.map(y=>`<option value="${y}" ${y===D.year?'selected':''}>${y}학년도</option>`).join('')}</select>`:`<span style="font-size:12px;color:var(--ink3);margin-right:4px">${D.year}학년도</span>`}
+      ${chipBtn(examProgCls==='all','전체 반',"examProgSet('cls','all')")}
+      ${D.clsList.map(c=>chipBtn(String(examProgCls)===String(c.classNum),c.classNum+'반',`examProgSet('cls','${escapeAttr(c.classNum)}')`)).join('')}
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      ${chipBtn(examProgFilter==='all','모든 학생',"examProgSet('filter','all')")}
+      ${D.reviewWs.length?chipBtn(examProgFilter==='review','🔁 복습 미완료만',"examProgSet('filter','review')"):''}
+      ${chipBtn(examProgFilter==='range','범위 미완료만',"examProgSet('filter','range')")}
+      <button class="btn-sm" onclick="exportExamProgress()" style="margin-left:auto">CSV 내보내기</button>
+    </div>
+  </div>`;
+  // 요약 (선택한 반 기준)
+  const stat=(label,n,sub)=>`<div style="flex:1;min-width:150px;background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:12px 16px">
+    <div style="font-size:12px;color:var(--ink3);font-weight:600">${label}</div>
+    <div style="font-size:22px;font-weight:900;margin-top:2px">${n}<span style="font-size:13px;color:var(--ink3);font-weight:500"> ${sub}</span></div></div>`;
+  h+=`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px">
+    ${stat(examProgCls==='all'?'학생 (전체 반)':'학생 ('+escapeAttr(examProgCls)+'반)',nTot,'명')}
+    ${D.reviewWs.length?stat('🔁 복습 각각 1회 이상',nRev,`/ ${nTot}명 (${pct(nRev)}%)`):''}
+    ${stat('범위 모두 완료',nAll,`/ ${nTot}명 (${pct(nAll)}%)`)}
+  </div>`;
+  // 반별 요약 (전체 반일 때만)
+  if(examProgCls==='all' && D.clsList.length>1){
+    h+=`<div style="background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:12px 16px;margin-bottom:16px;overflow-x:auto">
+      <table class="xp-table"><thead><tr><th class="l">반</th><th>학생</th>${D.reviewWs.length?'<th>🔁 복습 완료</th>':''}<th>범위 모두 완료</th></tr></thead><tbody>
+      ${D.clsList.map(c=>{
+        const rs=D.rows.filter(r=>r.cls===c), t=rs.length, a=rs.filter(r=>r.revOk).length, b=rs.filter(r=>r.allOk).length;
+        const cell=(n)=>`<td class="${!t?'':n===t?'xp-ok':n?'xp-part':'xp-no'}">${n} / ${t}</td>`;
+        return `<tr style="cursor:pointer" onclick="examProgSet('cls','${escapeAttr(c.classNum)}')"><td class="l"><b>${escapeAttr(c.classNum)}반</b></td><td>${t}명</td>${D.reviewWs.length?cell(a):''}${cell(b)}</tr>`;
+      }).join('')}</tbody></table></div>`;
+  }
+  // 학생 표
+  const revTh=D.reviewWs.map(w=>`<th title="${escapeAttr(w.title||'')}">🔁 ${escapeAttr(_examRevLabel(w))}</th>`).join('');
+  h+=`<div style="background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:12px 16px;overflow-x:auto">
+    <div style="font-size:12px;color:var(--ink3);margin-bottom:8px">${rows.length}명 표시 · 이름을 누르면 학생 상세 · 범위 학습지 칸에 마우스를 올리면 안 끝낸 학습지가 보입니다</div>
+    <table class="xp-table"><thead><tr>
+      <th class="l">반</th><th class="l">아이디</th><th class="l">이름</th>
+      ${D.regularWs.length?'<th>범위 학습지</th>':''}${revTh}
+      ${D.reviewWs.length?'<th>🔁 복습</th>':''}<th>범위 전체</th>
+    </tr></thead><tbody>`;
+  if(!rows.length) h+=`<tr><td colspan="${5+D.reviewWs.length+(D.regularWs.length?1:0)}" style="color:var(--ink3);padding:16px">조건에 맞는 학생이 없습니다 🎉</td></tr>`;
+  rows.forEach(r=>{
+    const missing=D.regularWs.filter((w,i)=>!r.regDone[i]).map(w=>w.title).join('\n');
+    const nameCell=r.uid
+      ? `<a href="#" onclick="navigate(${escapeAttr(JSON.stringify('stu:'+r.uid))});return false" style="color:var(--ink);font-weight:600">${escapeAttr(r.name||'(이름 없음)')}</a>`
+      : `<span style="color:var(--ink3)">${escapeAttr(r.name||'기록 없음')}</span>`;
+    h+=`<tr>
+      <td class="l">${escapeAttr(r.cls.classNum)}반</td><td class="l" style="font-family:'DM Mono',monospace;font-size:12px">${escapeAttr(r.id)}</td><td class="l">${nameCell}</td>
+      ${D.regularWs.length?`<td class="${r.regOk?'xp-ok':r.regN?'xp-part':'xp-no'}" title="${escapeAttr(missing?'안 끝낸 학습지:\n'+missing:'모두 완료')}">${r.regN} / ${D.regularWs.length}</td>`:''}
+      ${r.revCnt.map(n=>`<td class="${n>=1?'xp-ok':'xp-no'}">${n}회</td>`).join('')}
+      ${D.reviewWs.length?`<td class="${r.revOk?'xp-ok':'xp-no'}">${r.revOk?'✅':'❌'}</td>`:''}
+      <td class="${r.allOk?'xp-ok':'xp-no'}">${r.allOk?'✅':'❌'}</td>
+    </tr>`;
+  });
+  h+=`</tbody></table></div>`;
+  content.innerHTML=h;
+}
+window.renderExamProgress=renderExamProgress;
+/* 탭 안 버튼(inline onclick)은 전역에서 돌아 모듈 변수 examProg* 를 못 본다 — 이 함수로 바꾼다 */
+window.examProgSet=function(key,val){
+  if(key==='year'){ examProgYear=val; examProgCls='all'; }
+  else if(key==='cls') examProgCls=val;
+  else if(key==='filter') examProgFilter=val;
+  renderExamProgress();
+};
+/* 지금 화면에 보이는 학생(반·필터 그대로)을 CSV 로 — 학습지마다 한 열 (일반 O/X, 복습은 완료 횟수) */
+window.exportExamProgress=function(){
+  const D=_examProgData(examSelGrade); if(!D.ex) return;
+  const q=s=>'"'+String(s??'').replace(/"/g,'""')+'"';
+  let csv=['학년도','반','아이디','이름',...D.regularWs.map(w=>w.title),...D.reviewWs.map(w=>'🔁 '+_examRevLabel(w)),'범위 학습지 완료','복습 각각 1회 이상','범위 모두 완료'].map(q).join(',')+'\n';
+  _examProgFiltered(D).forEach(r=>{
+    csv+=[r.cls.year, r.cls.classNum+'반', r.id, r.name,
+      ...r.regDone.map(d=>d?'O':'X'), ...r.revCnt,
+      `${r.regN}/${D.regularWs.length}`, r.revOk?'O':'X', r.allOk?'O':'X'].map(q).join(',')+'\n';
+  });
+  const tag=examProgCls==='all'?'전체반':examProgCls+'반';
+  dl(csv,`${examSelGrade}학년_${(D.ex.title||'시험').replace(/[\\/:*?"<>|]/g,'')}_시험범위진도_${tag}.csv`);
+};
 /* 🎁 추가 횟수 칸의 값 — 새 필드가 있으면 그것, v3.53 의 aiBonusAllDone 만 있으면 n=1·m=1, 없으면 끔(0)·최대 3 */
 function _examBonusEvery(ex){ return ex?.aiBonusEvery!==undefined ? Math.max(0,+ex.aiBonusEvery||0) : (ex?.aiBonusAllDone?1:0); }
 function _examBonusMax(ex){ return ex?.aiBonusMax!==undefined ? Math.max(1,+ex.aiBonusMax||1) : (ex?.aiBonusAllDone?1:3); }
@@ -1295,7 +1484,7 @@ function _todayISO(){ const d=new Date(); return d.getFullYear()+"-"+String(d.ge
 function _plusDaysISO(n){ const d=new Date(); d.setDate(d.getDate()+n); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 const NOTICE_GRADE_LABEL={all:'전체 학년','1':'1학년','2':'2학년','3':'3학년'};
 async function renderNotices(){
-  selView="notices";
+  selView="notices"; syncInnerTabs();
   const content=document.getElementById("content");
   content.innerHTML='<div class="loading">공지 불러오는 중…</div>';
   await loadNoticeConfig();
@@ -2337,8 +2526,9 @@ function renderClasses(){
           <span>${cls.year}학년도 ${cls.grade}학년 ${cls.classNum}반</span>
           ${scopedTeacher?'':`<button onclick="deleteClass('${key}')" style="margin-left:auto;background:none;border:none;color:var(--ink3);cursor:pointer;font-size:13px">🗑</button>`}
         </div>
-        <div style="font-size:12px;color:var(--ink3);margin-bottom:10px">${students.length}명 등록</div>
-        ${renderClassTeacher(key,cls)}
+        <div style="font-size:12px;color:var(--ink3);margin-bottom:10px">${students.length}명 등록
+          · 👩‍🏫 담당 교사 ${cls.teacher?escapeAttr(String(cls.teacher).replace(STUDENT_DOMAIN,'')):'미지정'}
+          <a href="#" onclick="navigate('teachers');return false" style="color:var(--accent);margin-left:4px">${isMaster()?'지정·해제 ›':'보기 ›'}</a></div>
         <div class="student-list" id="list-${key}">
           ${students.map((e,i)=>{
             const disp=e.endsWith(STUDENT_DOMAIN)?e.replace(STUDENT_DOMAIN,''):e;
@@ -2366,7 +2556,36 @@ function renderClasses(){
   
 }
 
-/* 학급 카드의 담당 교사 영역 (학급당 1명, 지정/해제는 마스터 계정만) */
+/* 👩‍🏫 교사 권한 부여 탭 (teacher v7.1 — 「계정 관리」 묶음). 예전엔 학급 카드마다 담당 교사 칸이 있었는데,
+   학급 명단과 교사 권한을 탭으로 나눴다. 지정/해제 규칙·저장 방식(config/teachers)은 그대로 — 마스터 계정만 바꾼다. */
+function renderTeachers(){
+  selView="teachers"; syncInnerTabs();
+  const keys=Object.keys(classes).sort();
+  let h=`<div class="pg-title">👩‍🏫 교사 권한 부여</div>
+  <div class="pg-sub">${isMaster()
+    ?'학급마다 담당 교사를 1명 지정합니다. 지정된 계정은 교사 페이지에 들어올 수 있고, 담당 학급 학생 기록만 봅니다.'
+    :'담당 교사 지정·해제는 마스터 계정만 할 수 있습니다. 여기서는 확인만 가능합니다.'}</div>
+  <div style="background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:14px 18px;margin-bottom:20px">
+    <div class="card-title" style="margin-bottom:8px">기본 교사 <span style="font-size:12px;color:var(--ink3);font-weight:500">모든 학급 · 코드에 고정</span></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${BASE_TEACHER_EMAILS.map(e=>`<span class="student-chip" style="background:#eef2ff;border-color:#c7d2fe">👩‍🏫 ${escapeAttr(e.replace(STUDENT_DOMAIN,''))}${e===MASTER_EMAIL?' <span style="font-size:11px;color:var(--ink3)">(마스터)</span>':''}</span>`).join('')}</div>
+  </div>`;
+  if(!keys.length){
+    h+=`<div style="color:var(--ink3);font-size:14px;padding:8px">${scopedTeacher?'담당으로 지정된 학급이 없습니다.':'등록된 학급이 없습니다 — 「🏫 학급 관리」 탭에서 먼저 학급을 추가하세요.'}</div>`;
+  } else {
+    h+=`<div class="class-grid">`+keys.map(key=>{
+      const cls=classes[key];
+      return `<div class="class-card">
+        <div class="class-card-title"><span style="font-size:18px">📚</span><span>${cls.year}학년도 ${cls.grade}학년 ${cls.classNum}반</span></div>
+        <div style="font-size:12px;color:var(--ink3);margin-bottom:10px">학생 ${(cls.students||[]).length}명</div>
+        ${renderClassTeacher(key,cls)}
+      </div>`;
+    }).join('')+`</div>`;
+  }
+  document.getElementById("content").innerHTML=h;
+}
+window.renderTeachers=renderTeachers;
+
+/* 담당 교사 영역 (학급당 1명, 지정/해제는 마스터 계정만) — 👩‍🏫 교사 권한 부여 탭의 학급 카드에 들어간다 */
 function renderClassTeacher(key,cls){
   const tEmail=cls.teacher||"";
   let inner;
@@ -2407,7 +2626,7 @@ window.setClassTeacher=async function(key){
   classes[key].teacher=email;
   await saveClasses();
   await updateTeacherConfig();
-  renderClasses();
+  renderTeachers();
 };
 window.removeClassTeacher=async function(key){
   if(!isMaster()){ alert(`교사 계정 해제는 마스터 계정(${MASTER_EMAIL})만 가능합니다.`); return; }
@@ -2416,7 +2635,7 @@ window.removeClassTeacher=async function(key){
   classes[key].teacher="";  // merge:true는 맵 키 삭제를 반영 못 하므로 빈 값으로 저장
   await saveClasses();
   await updateTeacherConfig();
-  renderClasses();
+  renderTeachers();
 };
 
 /* 모든 teacher_data 문서의 classes[*].teacher를 모아 config/teachers.emails로 저장

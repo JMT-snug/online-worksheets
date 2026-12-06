@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
-<meta name="app-version" content="edit-v10.0">
+<meta name="app-version" content="edit-v10.1">
 <script src="site-nav.js?v=1.0"></script>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>학습지 편집기</title>
@@ -443,6 +443,15 @@ body{font-family:'Pretendard','Apple SD Gothic Neo',sans-serif;background:var(--
                 🔁 단원 복습 학습지에서 제외
               </label>
               <span style="font-size:11px;color:var(--ink3)">(체크하면 이 학습지의 문항 전체가 복습 무작위 추출에 안 뽑힘 — 시험 범위 밖일 때)</span>
+            </div>
+            <!-- 🔒 단원 학습지를 모두 끝낸 학생에게만 열리는 복습 (복습 학습지만, v10.1) -->
+            <div class="meta-row" id="ws-unitdone-row" style="display:none">
+              <span class="meta-label">열림</span>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink2);cursor:pointer">
+                <input type="checkbox" id="ws-unitdone" onchange="saveMetaField()" style="width:15px;height:15px;cursor:pointer">
+                🔒 단원 학습지를 모두 끝낸 학생에게만 열기
+              </label>
+              <span style="font-size:11px;color:var(--ink3)">(체크하면 학급 잠금과 상관없이 이 단원 학습지 전체(복습 제외·준비 중 빼고)에서 출제하고, 그 학습지를 모두 끝낸 학생에게만 열림 — 그래프 문항은 안 기다림)</span>
             </div>
             <div class="meta-row">
               <span class="meta-label">ID</span>
@@ -964,6 +973,7 @@ function renderSidebar(){
             <span class="ws-drag">⣿</span>
             <span class="ws-name">${ws.title||'제목 없음'}</span>
             ${ws.noReview&&ws.type!=='review'&&ws.type!=='exam'?'<span title="단원 복습 학습지에서 제외된 학습지" style="font-size:10px;color:#fca5a5;font-weight:700">🔁✕</span>':''}
+            ${ws.requireUnitDone&&ws.type==='review'?'<span title="단원 학습지를 모두 끝낸 학생에게만 열리는 복습 (출제 범위: 단원 전체)" style="font-size:10px;color:#93c5fd;font-weight:700">🔁✓</span>':''}
             <span class="ws-status-icon" title="${ws.status==='published'?'발행됨':ws.status==='locked'?'잠김':'준비 중'}" style="margin-left:auto;font-size:12px">${ws.status==='published'?'✅':ws.status==='locked'?'🔒':'📝'}</span>
           </div>
         `).join('')}
@@ -1081,6 +1091,11 @@ function renderEditor(){
   if(_nr) _nr.checked = !!currentWs.noReview;
   const _nrr=document.getElementById('ws-noreview-row');
   if(_nrr) _nrr.style.display=(wType==='regular')?'':'none';
+  // 🔒 단원 완료 후 열기 (복습 학습지만, v10.1): 미설정(기존 데이터)은 예전처럼 학급에 열린 학습지에서 출제·항상 열림
+  const _ud=document.getElementById('ws-unitdone');
+  if(_ud) _ud.checked = !!currentWs.requireUnitDone;
+  const _udr=document.getElementById('ws-unitdone-row');
+  if(_udr) _udr.style.display=(wType==='review')?'':'none';
 
   // 문항 제목
   // VOCA 타입이면 두 버튼
@@ -2209,6 +2224,8 @@ window.onWsTypeChange=function(){
   if(_pr) _pr.style.display=(t==='regular')?'':'none';
   const _nrr=document.getElementById('ws-noreview-row');   // 복습 제외(학습지 단위)도 일반 학습지만
   if(_nrr) _nrr.style.display=(t==='regular')?'':'none';
+  const _udr=document.getElementById('ws-unitdone-row');   // 🔒 단원 완료 후 열기는 복습 학습지만 (v10.1)
+  if(_udr) _udr.style.display=(t==='review')?'':'none';
   // 현재 학습지 type 즉시 반영
   if(currentWs) currentWs.type=t;
   // 점수 입력 필드 표시 토글
@@ -2778,6 +2795,9 @@ async function saveToFirestore(status, silent=false){
   //    (setDoc 전체 덮어쓰기라 delete 하면 Firestore 에서도 사라짐. 문항 단위 noReview 와 같은 이름·같은 의미)
   if(saveData.type==='regular' && document.getElementById('ws-noreview')?.checked) saveData.noReview=true;
   else delete saveData.noReview;
+  // 🔒 단원 학습지를 모두 끝낸 학생에게만 열리는 복습 (v10.1) — 복습 학습지에서 체크했을 때만 true, 아니면 필드를 지운다(index v17.4 가 읽음)
+  if(saveData.type==='review' && document.getElementById('ws-unitdone')?.checked) saveData.requireUnitDone=true;
+  else delete saveData.requireUnitDone;
   try{
     const existing = (await getDoc(doc(db,'curriculum',wsId))).data();
     // 빈 배열로 기존 데이터 삭제 방지: vocab/questions 독립 체크

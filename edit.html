@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
-<meta name="app-version" content="edit-v10.1">
+<meta name="app-version" content="edit-v10.2">
 <script src="site-nav.js?v=1.0"></script>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>학습지 편집기</title>
@@ -444,15 +444,6 @@ body{font-family:'Pretendard','Apple SD Gothic Neo',sans-serif;background:var(--
               </label>
               <span style="font-size:11px;color:var(--ink3)">(체크하면 이 학습지의 문항 전체가 복습 무작위 추출에 안 뽑힘 — 시험 범위 밖일 때)</span>
             </div>
-            <!-- 🔒 단원 학습지를 모두 끝낸 학생에게만 열리는 복습 (복습 학습지만, v10.1) -->
-            <div class="meta-row" id="ws-unitdone-row" style="display:none">
-              <span class="meta-label">열림</span>
-              <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink2);cursor:pointer">
-                <input type="checkbox" id="ws-unitdone" onchange="saveMetaField()" style="width:15px;height:15px;cursor:pointer">
-                🔒 단원 학습지를 모두 끝낸 학생에게만 열기
-              </label>
-              <span style="font-size:11px;color:var(--ink3)">(체크하면 학급 잠금과 상관없이 이 단원 학습지 전체(복습 제외·준비 중 빼고)에서 출제하고, 그 학습지를 모두 끝낸 학생에게만 열림 — 그래프 문항은 안 기다림)</span>
-            </div>
             <div class="meta-row">
               <span class="meta-label">ID</span>
               <input class="meta-input" id="ws-id" placeholder="ws-u1-01-01" style="font-family:monospace;font-size:12px">
@@ -807,6 +798,8 @@ const AI_WEBAPP_TOKEN = "snug-ai-assist";
 const fbApp = initializeApp(FB);
 const auth  = getAuth(fbApp);
 const db    = getFirestore(fbApp);
+/* 복습 학습지 문항 칸 안내 (두 곳 — 학습지를 열 때·유형을 바꿀 때). v10.2: index v17.5 의 출제 범위·열림 조건을 적었다 */
+const REVIEW_ADD_NOTE='이 학습지는 문항을 직접 추가하지 않습니다 — 학급 잠금과 상관없이 같은 단원의 일반 학습지 전체(복습 제외·준비 중 빼고)에서 자동으로 무작위 추출되고, 그 학습지를 모두 끝낸 학생에게만 열립니다(그래프 문항은 기다리지 않음).';
 
 /* ⚡ 채점 여부 요약(grading_index) 오래됨 표시 (v5.2/6.2) — 학습지·문항 ID 를 바꾸거나 학생 기록을 지우면 요약(학습지ID·문항ID 로 정리돼 있다)이
    실제와 어긋난다. config/gradingIndex.dirty 를 남겨 두면 scoring 이 요약을 믿지 않고 옛 방식으로 읽는다(🔧 요약 만들기로 다시 만들면 지워진다).
@@ -973,7 +966,6 @@ function renderSidebar(){
             <span class="ws-drag">⣿</span>
             <span class="ws-name">${ws.title||'제목 없음'}</span>
             ${ws.noReview&&ws.type!=='review'&&ws.type!=='exam'?'<span title="단원 복습 학습지에서 제외된 학습지" style="font-size:10px;color:#fca5a5;font-weight:700">🔁✕</span>':''}
-            ${ws.requireUnitDone&&ws.type==='review'?'<span title="단원 학습지를 모두 끝낸 학생에게만 열리는 복습 (출제 범위: 단원 전체)" style="font-size:10px;color:#93c5fd;font-weight:700">🔁✓</span>':''}
             <span class="ws-status-icon" title="${ws.status==='published'?'발행됨':ws.status==='locked'?'잠김':'준비 중'}" style="margin-left:auto;font-size:12px">${ws.status==='published'?'✅':ws.status==='locked'?'🔒':'📝'}</span>
           </div>
         `).join('')}
@@ -1091,17 +1083,12 @@ function renderEditor(){
   if(_nr) _nr.checked = !!currentWs.noReview;
   const _nrr=document.getElementById('ws-noreview-row');
   if(_nrr) _nrr.style.display=(wType==='regular')?'':'none';
-  // 🔒 단원 완료 후 열기 (복습 학습지만, v10.1): 미설정(기존 데이터)은 예전처럼 학급에 열린 학습지에서 출제·항상 열림
-  const _ud=document.getElementById('ws-unitdone');
-  if(_ud) _ud.checked = !!currentWs.requireUnitDone;
-  const _udr=document.getElementById('ws-unitdone-row');
-  if(_udr) _udr.style.display=(wType==='review')?'':'none';
 
   // 문항 제목
   // VOCA 타입이면 두 버튼
   const addArea = document.getElementById('add-q-area');
   if(wType==='review'){
-    addArea.innerHTML=`<span style="font-size:12px;color:var(--ink3)">이 학습지는 문항을 직접 추가하지 않습니다 — 같은 단원의 다른 학습지에서 자동으로 무작위 추출됩니다.</span>`;
+    addArea.innerHTML=`<span style="font-size:12px;color:var(--ink3)">${REVIEW_ADD_NOTE}</span>`;
   } else {
     addArea.innerHTML='<button class="btn-add-q" id="btn-add-q">＋ 문항 추가</button><button class="btn-add-q" onclick="pasteQuestion()" style="background:#dcfce7;color:#15803d;margin-left:6px" title="복사한 문항 붙여넣기">📥 붙여넣기</button>';
     document.getElementById('btn-add-q').onclick = function(){ window.addQuestionItem && window.addQuestionItem(); };
@@ -2224,8 +2211,6 @@ window.onWsTypeChange=function(){
   if(_pr) _pr.style.display=(t==='regular')?'':'none';
   const _nrr=document.getElementById('ws-noreview-row');   // 복습 제외(학습지 단위)도 일반 학습지만
   if(_nrr) _nrr.style.display=(t==='regular')?'':'none';
-  const _udr=document.getElementById('ws-unitdone-row');   // 🔒 단원 완료 후 열기는 복습 학습지만 (v10.1)
-  if(_udr) _udr.style.display=(t==='review')?'':'none';
   // 현재 학습지 type 즉시 반영
   if(currentWs) currentWs.type=t;
   // 점수 입력 필드 표시 토글
@@ -2235,7 +2220,7 @@ window.onWsTypeChange=function(){
   const addArea=document.getElementById('add-q-area');
   if(addArea){
     if(t==='review'){
-      addArea.innerHTML='<span style="font-size:12px;color:var(--ink3)">이 학습지는 문항을 직접 추가하지 않습니다 — 같은 단원의 다른 학습지에서 자동으로 무작위 추출됩니다.</span>';
+      addArea.innerHTML='<span style="font-size:12px;color:var(--ink3)">'+REVIEW_ADD_NOTE+'</span>';
     } else {
       addArea.innerHTML='<button class="btn-add-q" id="btn-add-q">＋ 문항 추가</button><button class="btn-add-q" onclick="pasteQuestion()" style="background:#dcfce7;color:#15803d;margin-left:6px" title="복사한 문항 붙여넣기">📥 붙여넣기</button>';
       document.getElementById('btn-add-q').onclick = function(){ window.addQuestionItem && window.addQuestionItem(); };
@@ -2795,9 +2780,9 @@ async function saveToFirestore(status, silent=false){
   //    (setDoc 전체 덮어쓰기라 delete 하면 Firestore 에서도 사라짐. 문항 단위 noReview 와 같은 이름·같은 의미)
   if(saveData.type==='regular' && document.getElementById('ws-noreview')?.checked) saveData.noReview=true;
   else delete saveData.noReview;
-  // 🔒 단원 학습지를 모두 끝낸 학생에게만 열리는 복습 (v10.1) — 복습 학습지에서 체크했을 때만 true, 아니면 필드를 지운다(index v17.4 가 읽음)
-  if(saveData.type==='review' && document.getElementById('ws-unitdone')?.checked) saveData.requireUnitDone=true;
-  else delete saveData.requireUnitDone;
+  // 🔒 v10.1 의 「단원 학습지를 모두 끝낸 학생에게만 열기」 체크(requireUnitDone)는 v10.2 에서 뺐다 — index v17.5 부터 모든 복습의 기본이라
+  //    읽는 곳이 없다. 예전에 체크해 저장된 필드는 다음 저장 때 지운다(setDoc 전체 덮어쓰기)
+  delete saveData.requireUnitDone;
   try{
     const existing = (await getDoc(doc(db,'curriculum',wsId))).data();
     // 빈 배열로 기존 데이터 삭제 방지: vocab/questions 독립 체크

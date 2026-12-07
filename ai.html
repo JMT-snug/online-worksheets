@@ -4,8 +4,9 @@
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="3.9">
+<meta name="app-version" content="4.0">
 <script src="site-nav.js?v=1.0"></script>
+<script src="access.js?v=1.0"></script>
 <title>AI 분석실 · 수학 학습지+</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -187,9 +188,10 @@ document.getElementById('t-ver').textContent='ai-v'+VERSION;
 // AI기능 Apps Script 웹앱 (teacher·edit 와 같은 것)
 const AI_WEBAPP_URL   = "https://script.google.com/macros/s/AKfycbxlfk09F9LFEwl7MUeUg3ujfoNOjJomX28SNyjc9lnDBJYJYebBudsxqQtuVk9KZ1Wp/exec";
 const AI_WEBAPP_TOKEN = "snug-ai-assist";
-const BASE_TEACHER_EMAILS = ["rapidwing@snu-g.ms.kr", "mint0026@snu-g.ms.kr"];
-const TEACHER_EMAILS = [...BASE_TEACHER_EMAILS];
-const MASTER_EMAIL = "rapidwing@snu-g.ms.kr";   // firestore.rules isMaster() 와 같아야 한다 — config/reviewPick(🔁 복습 출제) 쓰기
+/* v4.0 접속 권한 — 교사 = teacher 「👩‍🏫 교사 계정」(config/teachers)에 등록된 계정, 마스터는 access.js 고정 (예전 두 번째 고정 교사 계정은 뺐다) */
+const MASTER_EMAIL = Access.MASTER_EMAIL;   // firestore.rules isMaster() 와 같아야 한다 — config/reviewPick(🔁 복습 출제) 쓰기
+const BASE_TEACHER_EMAILS = [MASTER_EMAIL]; // 전체 권한 교사 — config/teachers.full 을 더한다
+const TEACHER_EMAILS = [MASTER_EMAIL];      // 교사 계정 — config/teachers.emails 를 더한다
 
 const fbApp=initializeApp(FB), auth=getAuth(fbApp), db=getFirestore(fbApp);
 let tUser=null, scopedTeacher=false, scopeEmails=null, classes={};
@@ -268,7 +270,7 @@ $('btn-login').onclick=async()=>{ try{ await signInWithPopup(auth,new GoogleAuth
 $('btn-logout').onclick=()=>signOut(auth);
 onAuthStateChanged(auth, async u=>{
   if(!u){ $('auth-gate').style.display='flex'; $('app').style.display='none'; return; }
-  try{ const s=await getDoc(doc(db,'config','teachers')); (s.data()?.emails||[]).forEach(e=>{ e=String(e).toLowerCase(); if(e&&!TEACHER_EMAILS.includes(e)) TEACHER_EMAILS.push(e); }); }catch(e){}
+  try{ const s=await getDoc(doc(db,'config','teachers')); Access.applyTeacherLists(s.exists()?s.data():{}, TEACHER_EMAILS, BASE_TEACHER_EMAILS); }catch(e){}
   if(!TEACHER_EMAILS.includes(u.email)){ alert('교사 권한이 없습니다.'); await signOut(auth); return; }
   tUser=u; scopedTeacher=!BASE_TEACHER_EMAILS.includes(u.email);
   if(window.SiteNav) SiteNav.setRole(scopedTeacher ? 'teacher' : 'base'); // 헤더 「이동 ▾」 (site-nav.js)
@@ -293,7 +295,7 @@ async function loadAll(){
     classes={};
     if(scopedTeacher){
       const all=await getDocs(collection(db,'teacher_data'));
-      all.forEach(s=>Object.entries(s.data().classes||{}).forEach(([k,c])=>{ if(String(c?.teacher||'').toLowerCase()===tUser.email.toLowerCase()) classes[k]=c; }));
+      all.forEach(s=>Object.entries(s.data().classes||{}).forEach(([k,c])=>{ if(c && Access.isCurrentClass(c) && String(c.teacher||'').toLowerCase()===tUser.email.toLowerCase()) classes[k]=c; }));   // v4.0: 지금 학년도 담당 학급만
       scopeEmails=new Set(Object.values(classes).flatMap(c=>(c.students||[]).map(e=>String(e).toLowerCase())));
     } else {
       const s=await getDoc(doc(db,'teacher_data',tUser.uid)); classes=s.exists()?(s.data().classes||{}):{};

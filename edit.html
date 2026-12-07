@@ -3,8 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
-<meta name="app-version" content="edit-v10.2">
+<meta name="app-version" content="edit-v11.0">
 <script src="site-nav.js?v=1.0"></script>
+<script src="access.js?v=1.0"></script>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>학습지 편집기</title>
 <script>
@@ -789,7 +790,9 @@ const FB = {
   messagingSenderId:"404100779359",
   appId:"1:404100779359:web:d94e5be4b4f29ae9c55bb0"
 };
-const TEACHER_EMAILS = ["rapidwing@snu-g.ms.kr", "mint0026@snu-g.ms.kr"]; // + config/teachers의 학급 담당 교사 (loadExtraTeachers가 병합)
+/* v11.0 접속 권한 — 교사 = teacher 「👩‍🏫 교사 계정」(config/teachers)에 등록된 계정, 마스터는 access.js 고정 (예전 두 번째 고정 교사 계정은 뺐다) */
+const TEACHER_EMAILS = [Access.MASTER_EMAIL];      // 교사 계정 — loadExtraTeachers 가 config/teachers.emails 를 더한다
+const BASE_TEACHER_EMAILS = [Access.MASTER_EMAIL]; // 전체 권한 교사 — loadExtraTeachers 가 config/teachers.full 을 더한다
 // 🤖 AI 검토/분석용 Apps Script 웹앱 (AI기능_AppsScript.gs, 오류신고 웹앱과는 별개 프로젝트)
 // SECRET 상수와 값이 같아야 함. URL 자체는 비밀번호가 아니라 장난 호출 차단용 토큰으로 보호됨.
 const AI_WEBAPP_URL   = "https://script.google.com/macros/s/AKfycbxlfk09F9LFEwl7MUeUg3ujfoNOjJomX28SNyjc9lnDBJYJYebBudsxqQtuVk9KZ1Wp/exec";
@@ -811,17 +814,12 @@ function _gradingIndexDirty(){
         .catch(e=>console.log('[채점 요약] 오래됨 표시 생략:', e.code||e.message)); }catch(e){}
 }
 
-/* config/teachers 문서(마스터가 teacher.html 학급 관리에서 지정한 담당 교사)를 읽어 TEACHER_EMAILS에 병합 */
+/* config/teachers 문서(교사 계정 목록)로 TEACHER_EMAILS·BASE_TEACHER_EMAILS 를 채운다 */
 async function loadExtraTeachers(){
   try{
     const snap = await getDoc(doc(db,"config","teachers"));
-    if(snap.exists()){
-      (snap.data().emails||[]).forEach(e=>{
-        e=String(e).toLowerCase();
-        if(e && !TEACHER_EMAILS.includes(e)) TEACHER_EMAILS.push(e);
-      });
-    }
-  }catch(e){ console.warn("[교사 목록 로드 실패 — 기본 목록 사용]", e.message); }
+    Access.applyTeacherLists(snap.exists()?snap.data():{}, TEACHER_EMAILS, BASE_TEACHER_EMAILS);
+  }catch(e){ console.warn("[교사 목록 로드 실패 — 마스터만]", e.message); }
 }
 
 // ── 상태 ──
@@ -840,10 +838,10 @@ let poolCorrect = [], poolWrong = []; // 랜덤 풀
 
 // ── 인증 ──
 onAuthStateChanged(auth, async user => {
-  if(user) await loadExtraTeachers(); // 학급 담당 교사도 접근 허용
+  if(user) await loadExtraTeachers(); // 교사 계정 목록(config/teachers)
   if(user && TEACHER_EMAILS.includes(user.email)){
     currentUser = user;
-    if(window.SiteNav) SiteNav.setRole(["rapidwing@snu-g.ms.kr","mint0026@snu-g.ms.kr"].includes(user.email) ? 'base' : 'teacher'); // 헤더 「이동 ▾」 (site-nav.js)
+    if(window.SiteNav) SiteNav.setRole(BASE_TEACHER_EMAILS.includes(user.email) ? 'base' : 'teacher'); // 헤더 「이동 ▾」 (site-nav.js)
     document.getElementById('auth-gate').style.display='none';
     document.getElementById('app').style.display='flex';
     loadAll();

@@ -2,8 +2,9 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-  <meta name="app-version" content="17.5">
+  <meta name="app-version" content="18.0">
   <script src="site-nav.js?v=1.1" defer></script>
+  <script src="access.js?v=1.0"></script>
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>수학 학습지+</title>
@@ -975,8 +976,10 @@ const FB = {
   appId:             "1:404110714320:web:cb79c555a383801f3205d5"
 };
 const ALLOWED_DOMAINS = [];
-const BASE_TEACHER_EMAILS = ["rapidwing@snu-g.ms.kr", "mint0026@snu-g.ms.kr"]; // 전체 권한 교사
-const TEACHER_EMAILS  = [...BASE_TEACHER_EMAILS]; // + config/teachers의 학급 담당 교사 (loadExtraTeachers가 병합)
+/* v18.0 접속 권한 (교사 요청 2026-12-07) — 교사 = teacher 「👩‍🏫 교사 계정」(config/teachers)에 등록된 계정, 마스터는 access.js 고정.
+   학생 = 지금 학년도(3월 1일에 바뀜) 학급 명단에 있는 계정만(roster/{이메일}, checkEnrollment). 예전 두 번째 고정 교사 계정은 뺐다. */
+const BASE_TEACHER_EMAILS = [Access.MASTER_EMAIL]; // 전체 권한 교사 — loadExtraTeachers 가 config/teachers.full 을 더한다
+const TEACHER_EMAILS  = [Access.MASTER_EMAIL];     // 교사 계정 — loadExtraTeachers 가 config/teachers.emails 를 더한다
 /* 🤖 AI 웹앱 (Gemini 중계 Apps Script) — teacher.html·edit.html 과 같은 값. 시험 대비 AI 진단이 쓴다 (v8.78) */
 const AI_WEBAPP_URL   = "https://script.google.com/macros/s/AKfycbxlfk09F9LFEwl7MUeUg3ujfoNOjJomX28SNyjc9lnDBJYJYebBudsxqQtuVk9KZ1Wp/exec";
 const AI_WEBAPP_TOKEN = "snug-ai-assist";
@@ -1309,17 +1312,25 @@ document.addEventListener('DOMContentLoaded', ()=>{
 /* ── Firestore에서 학습지 로드 ── */
 let UNITS = [], WORKSHEETS = [];
 
-/* config/teachers 문서(마스터가 teacher.html 학급 관리에서 지정한 담당 교사)를 읽어 TEACHER_EMAILS에 병합 */
+/* config/teachers 문서(마스터가 teacher 「👩‍🏫 교사 계정」에서 등록한 교사 계정)로 TEACHER_EMAILS·BASE_TEACHER_EMAILS 를 채운다 */
 async function loadExtraTeachers(){
   try{
     const snap = await getDoc(doc(db,"config","teachers"));
-    if(snap.exists()){
-      (snap.data().emails||[]).forEach(e=>{
-        e=String(e).toLowerCase();
-        if(e && !TEACHER_EMAILS.includes(e)) TEACHER_EMAILS.push(e);
-      });
-    }
-  }catch(e){ console.warn("[교사 목록 로드 실패 — 기본 목록 사용]", e.message); }
+    Access.applyTeacherLists(snap.exists()?snap.data():{}, TEACHER_EMAILS, BASE_TEACHER_EMAILS);
+  }catch(e){ console.warn("[교사 목록 로드 실패 — 마스터만]", e.message); }
+}
+/* 🔐 학생 접속 확인 (v18.0) — 지금 학년도 명단(roster/{이메일}.years)에 있어야 들어온다.
+   config/access 가 없거나 enforce:false 면(명단을 아직 한 번도 맞추지 않음·교사가 잠시 끔) 막지 않는다.
+   읽기가 실패하면(네트워크 등) 막지 않는다 — 기록 쓰기는 Firestore 규칙이 따로 막는다. */
+async function checkEnrollment(email){
+  let acc=null;
+  try{ const s=await getDoc(doc(db,"config","access")); acc=s.exists()?s.data():null; }
+  catch(e){ console.warn('[접속 확인] 설정 읽기 실패 — 막지 않음', e.message); return true; }
+  if(!Access.enforceOn(acc)) return true;
+  try{
+    const r=await getDoc(doc(db,"roster",String(email||'').toLowerCase()));
+    return Access.enrolled(r.exists()?r.data():null);
+  }catch(e){ console.warn('[접속 확인] 명단 읽기 실패 — 막지 않음', e.message); return true; }
 }
 /* 오류 신고 전송 설정 (report.html에서 기본 교사가 저장 → config/errorReports)
    webAppUrl: Apps Script 웹앱 주소 (스크린샷을 교사 Drive 폴더 + 스프레드시트에 저장) */
@@ -1353,6 +1364,7 @@ async function loadTeacherData(){
     window.teacherClassRates={};   // wsId → {className: 완료율 %}
     for(const data of docsData){
       for(const [k,c] of Object.entries(data.classes||{})){
+        if(!c || !Access.isCurrentClass(c)) continue;   // v18.0: 지금 학년도 학급만 (3월 1일에 저절로 새 학년도 학급으로)
         const name=`${c.year}/${c.grade}학년 ${c.classNum}반`;
         if(!byName[name]) byName[name]={key:k,name,students:new Set()};
         (c.students||[]).forEach(e=>byName[name].students.add(String(e).toLowerCase()));
@@ -1456,7 +1468,7 @@ function kickThisWindow(why){
 
 onAuthStateChanged(auth, async u => {
   if(window._reportBusy && u && user && u.uid===user.uid) return; // 신고 처리 중 재인증으로 인한 화면 재로딩 방지
-  if (!u) { releaseSingleWindow(); showPage("login-page"); updateHeader(null); try{ stopMyQuestions(); }catch(e){} return; }
+  if (!u) { try{ Access.hideBlocked(); }catch(e){} releaseSingleWindow(); showPage("login-page"); updateHeader(null); try{ stopMyQuestions(); }catch(e){} return; }
   user = u;
   try{ claimSingleWindow(); }catch(e){ console.warn('[창 하나만 준비 실패]', e); }   // 🪟 이 창이 이 계정의 유일한 창이라고 알린다 (v8.95)
   // 준비 단계는 각각 독립적으로 보호 — 하나가 실패해도 학생이 로그인 화면에 갇히지 않도록
@@ -1467,6 +1479,15 @@ onAuthStateChanged(auth, async u => {
   const pCur = loadCurriculum().catch(e=>{ console.error('[커리큘럼 로드 실패]', e); });
   try{ window._progPre = fetchMyProgress(pCur); window._progPre.catch(()=>{}); }catch(e){ window._progPre = null; }
   try{ await loadExtraTeachers(); }catch(e){ console.warn('[교사 목록 준비 실패]', e); } // 담당 교사 병합 후 헤더 렌더
+  // 🔐 v18.0: 교사 계정이 아니면 지금 학년도 명단에 있어야 들어온다 — 없으면 안내 화면만 띄우고 멈춘다
+  if(!TEACHER_EMAILS.includes(u.email) && !(await checkEnrollment(u.email))){
+    if(auth.currentUser!==u) return;   // 그사이 로그아웃·계정 전환
+    console.warn('[접속 제한] 지금 학년도 명단에 없는 계정', u.email);
+    try{ releaseSingleWindow(); }catch(e){}
+    showPage("login-page"); updateHeader(null);
+    Access.showBlocked({ email:u.email, onLogout:()=>signOut(auth) });
+    return;
+  }
   try{ loadErrorReportConfig(); }catch(e){ console.warn('[오류신고 설정 준비 실패]', e); } // 신고 스크린샷 Drive 폴더 ID 미리 확보
   try{ updateHeader(u); }catch(e){ console.warn('[헤더 렌더 실패]', e); }
   const pTeacher = loadTeacherData().catch(e=>{ console.warn('[교사 데이터 로드 실패]', e); });

@@ -3,8 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
-<meta name="app-version" content="qna-v2.1">
+<meta name="app-version" content="qna-v3.0">
 <script src="site-nav.js?v=1.1"></script>
+<script src="access.js?v=1.0"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>질문·답변 · 수학 학습지+</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -178,7 +179,8 @@ const FB = {
   messagingSenderId:"404110714320",
   appId:"1:404110714320:web:cb79c555a383801f3205d5"
 };
-const BASE_TEACHER_EMAILS = ["rapidwing@snu-g.ms.kr", "mint0026@snu-g.ms.kr"];
+/* v3.0 접속 권한 — 교사 = teacher 「👩‍🏫 교사 계정」(config/teachers), 학생 = 지금 학년도 명단(roster)에 있는 계정만. 예전 두 번째 고정 교사 계정은 뺐다 */
+const BASE_TEACHER_EMAILS = [Access.MASTER_EMAIL]; // isTeacherEmail 이 config/teachers.full 을 더한다
 
 const fbApp = initializeApp(FB);
 const auth = getAuth(fbApp);
@@ -211,14 +213,21 @@ $("btn-login").addEventListener("click", async ()=>{
 });
 $("btn-logout").addEventListener("click", ()=>signOut(auth));
 
-/* 기본 교사 + config/teachers 에 등록된 담당 교사 (Firestore 규칙의 isTeacher 와 같은 기준) */
+/* 마스터 + config/teachers 에 등록된 교사 계정 (Firestore 규칙의 isTeacher 와 같은 기준) */
 async function isTeacherEmail(email){
-  if(BASE_TEACHER_EMAILS.includes(email)) return true;
   try{
     const snap=await getDoc(doc(db,"config","teachers"));
-    const list=(snap.exists() ? snap.data().emails : []) || [];
-    return list.includes(email);
-  }catch(e){ return false; }
+    const t=Access.applyTeacherLists(snap.exists()?snap.data():{}, null, BASE_TEACHER_EMAILS);
+    return t.all.includes(email);
+  }catch(e){ return BASE_TEACHER_EMAILS.includes(email); }
+}
+/* 🔐 학생 접속 확인 (v3.0, index 18.0 checkEnrollment 와 같은 규칙) — config/access 가 없거나 꺼져 있으면·읽기가 실패하면 막지 않는다 */
+async function checkEnrollment(email){
+  let acc=null;
+  try{ const s=await getDoc(doc(db,"config","access")); acc=s.exists()?s.data():null; }catch(e){ return true; }
+  if(!Access.enforceOn(acc)) return true;
+  try{ const r=await getDoc(doc(db,"roster",String(email||'').toLowerCase())); return Access.enrolled(r.exists()?r.data():null); }
+  catch(e){ return true; }
 }
 
 onAuthStateChanged(auth, async u=>{
@@ -226,11 +235,18 @@ onAuthStateChanged(auth, async u=>{
   questions=[]; seenMarked.clear();
   if(!u){
     user=null;
+    try{ Access.hideBlocked(); }catch(e){}
     if(window.SiteNav) SiteNav.setRole(null);
     showGate(true); return;
   }
   user=u;
   isTeacher=await isTeacherEmail(u.email);
+  if(!isTeacher && !(await checkEnrollment(u.email))){   // 🔐 지금 학년도 명단에 없는 학생
+    if(auth.currentUser!==u) return;
+    showGate(true);
+    Access.showBlocked({ email:u.email, onLogout:()=>signOut(auth) });
+    return;
+  }
   if(window.SiteNav) SiteNav.setRole(BASE_TEACHER_EMAILS.includes(u.email) ? 'base' : isTeacher ? 'teacher' : 'student'); // 헤더 「이동 ▾」 (site-nav.js)
   $("hdr-user").style.display="flex";
   $("hdr-name").textContent=u.displayName||u.email;

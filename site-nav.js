@@ -1,5 +1,7 @@
-/* site-nav.js — 모든 페이지 헤더의 「이동 ▾」 드롭다운 (v1.2, 2026-12-04)
+/* site-nav.js — 모든 페이지 헤더의 「이동 ▾」 드롭다운 (v1.3, 2026-12-08)
  *
+ * v1.3: 📒 성적(grades.html) 추가 — 학생에게도 보인다(내 성적 확인). 다른 화면의 ?v= 는 그대로 두었다
+ *       (GitHub Pages 캐시가 10분이라 곧 새 목록을 받는다 — v1.2 때와 같은 판단).
  * v1.2: b- 판(b-index·b-teacher·b-edit, 베타 시험용 복사본)을 저장소에서 지워(교사 결정 2026-12-04 — 배포 전 자체 검사로 대신)
  *       b- 판끼리 이동하던 prefix()·b 표시를 뺐다. 일반 파일에서 열었을 때의 동작은 v1.1 과 같다.
  *
@@ -21,6 +23,7 @@
 (function(){
   var SITE_PAGES = [
     { id:'index',   file:'index.html',   icon:'📘', label:'학습지',  group:'학습',      role:'all',     desc:'학습지 풀기' },
+    { id:'grades',  file:'grades.html',  icon:'📒', label:'성적',    group:'학습',      role:'all',     desc:'수행·지필 점수 입력·공개·챗 발송', descStudent:'내 성적 확인' },
     { id:'teacher', file:'teacher.html', icon:'📊', label:'관리',    group:'수업 관리', role:'teacher', desc:'학급·학습지·성적 관리', ws:true },
     { id:'scoring', file:'scoring.html', icon:'✍️', label:'채점',    group:'수업 관리', role:'teacher', desc:'그래프 수동 채점',      ws:true },
     { id:'edit',    file:'edit.html',    icon:'✏️', label:'편집',    group:'수업 관리', role:'teacher', desc:'학습지 편집기',         ws:true },

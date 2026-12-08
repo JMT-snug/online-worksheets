@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
-<meta name="app-version" content="scoring-v4.0">
+<meta name="app-version" content="scoring-v4.1">
 <script src="site-nav.js?v=1.0"></script>
 <script src="access.js?v=1.0"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -381,6 +381,8 @@ const FB = {
   messagingSenderId:"404110714320",
   appId:"1:404110714320:web:cb79c555a383801f3205d5"
 };
+/* v4.1 (2026-12-08): 챗 발송·발송 이력 요청에 교사 로그인 토큰(idToken)을 같이 보낸다 — Apps Script(각종 알림)가 교사 계정인지 확인한 뒤에만 보낸다
+   (예전에는 웹앱 암호만 확인해, 그 암호를 읽을 수 있는 학생도 선생님 이름으로 챗을 보낼 수 있었다) */
 /* v4.0 접속 권한 — 교사 = teacher 「👩‍🏫 교사 계정」(config/teachers)에 등록된 계정, 마스터는 access.js 고정 (예전 두 번째 고정 교사 계정은 뺐다) */
 const BASE_TEACHER_EMAILS = [Access.MASTER_EMAIL]; // 전체 권한 교사 — loadExtraTeachers 가 config/teachers.full 을 더한다
 const TEACHER_EMAILS = [Access.MASTER_EMAIL];      // 교사 계정 — loadExtraTeachers 가 config/teachers.emails 를 더한다
@@ -1048,7 +1050,7 @@ async function loadChatHistory(){
     // GET은 Apps Script 리다이렉트 때문에 CORS로 막히므로, 발송과 동일하게 POST로 요청
     const res=await fetch(url,{
       method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
-      body: JSON.stringify({ token, action:'chatHistory', days:365 })
+      body: JSON.stringify({ token, idToken: await auth.currentUser.getIdToken(), action:'chatHistory', days:365 })   // v4.1: Apps Script 가 교사인지 확인
     });
     const out=await res.json();
     if(out&&out.ok) _chatHist=out.history||[];
@@ -1349,7 +1351,7 @@ window.sendChatNotify=async function(){
   try{
     const res=await fetch(url,{
       method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
-      body: JSON.stringify({ token, action:"chat", messages: msgs.map(m=>({email:m.email, text:m.text, items:m.items})) })
+      body: JSON.stringify({ token, idToken: await auth.currentUser.getIdToken(), action:"chat", messages: msgs.map(m=>({email:m.email, text:m.text, items:m.items})) })   // v4.1: 교사 확인용 로그인 토큰
     });
     const out=await res.json();
     if(!out || !out.ok) throw new Error(out?.error||'서버 응답 오류');

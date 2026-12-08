@@ -1,0 +1,1442 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" href="data:,">
+<meta name="app-version" content="grades-v1.0">
+<script src="site-nav.js?v=1.3"></script>
+<script src="access.js?v=1.0"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>성적 · 수학 학습지+</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<!--
+  📒 성적 (grades v1.0, 2026-12-08 교사 요청)
+  · 교사: 학년도·학년·학기마다 평가 계획(지필평가·수행평가, 하위 문항과 만점, 반영비율)을 만들고(전체 권한 교사),
+          학급 표에 점수를 입력(엑셀 붙여넣기 가능)한 뒤 평가마다 「공개」, 공개된 점수를 구글 챗 1:1 로 보낸다.
+          담당 교사는 자기 학급만 입력·공개·발송한다.
+  · 학생: 공개된 자기 점수만 본다(조회만). 환산 총점·성취도는 교사가 학기마다 켜야 보인다.
+  · Firestore
+      gradebooks/{학년도-학년-학기}         평가 계획 — 학생도 읽음(점수 없음), 쓰기는 전체 권한 교사
+      grade_drafts/{학년도-학년-학기_반}    입력 중인 점수·공개/발송 표시 — 교사만 (공개 전 점수는 학생이 볼 수 없다)
+      grades/{이메일}                       공개한 점수만 옮겨 적은 학생 문서 — 학생은 자기 것만 읽음
+  · 챗 발송은 오류신고 Apps Script(「각종 알림」)의 action:'chat' — 교사 로그인 토큰(idToken)을 같이 보낸다.
+-->
+<style>
+:root{
+  --ink:#111827;--ink2:#374151;--ink3:#9ca3af;--paper:#fff;--cream:#faf9f6;--rule:#e5e7eb;
+  --accent:#2563eb;--acc-lt:#eff6ff;--red:#dc2626;--green:#16a34a;--amber:#d97706;--r:12px;
+}
+*{box-sizing:border-box}
+body{font-family:'Noto Sans KR',sans-serif;background:var(--cream);color:var(--ink);font-size:14px;line-height:1.6;margin:0}
+
+header{position:sticky;top:0;z-index:100;background:var(--ink);height:52px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 20px;gap:12px}
+.hdr-left{justify-self:start}
+.hdr-center{display:flex;gap:8px;align-items:center;justify-self:center;white-space:nowrap}
+.hdr-right{display:flex;gap:6px;align-items:center;justify-self:end}
+.logo{font-weight:900;font-size:17px;color:#fff;letter-spacing:-.5px}
+.logo em{color:#60a5fa;font-style:normal}
+.hdr-ver{font-size:10px;color:rgba(255,255,255,.45);font-family:monospace}
+.hdr-btn{padding:4px 11px;border-radius:5px;font-size:12px;font-family:inherit;cursor:pointer;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);color:#fff;text-decoration:none;display:inline-flex;align-items:center}
+.hdr-btn:hover{background:rgba(255,255,255,.18)}
+#hdr-name{font-size:12px;color:rgba(255,255,255,.65)}
+
+#auth-gate{display:flex;align-items:center;justify-content:center;min-height:calc(100vh - 52px)}
+.gate-card{background:var(--paper);border:1px solid var(--rule);border-radius:16px;padding:40px 48px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.06)}
+.gate-card h2{margin:0 0 6px}
+.gate-card p{color:var(--ink3);margin:0 0 20px;font-size:13px}
+.btn-login{background:var(--accent);color:#fff;border:none;border-radius:8px;padding:10px 22px;font-size:14px;font-weight:700;font-family:inherit;cursor:pointer}
+
+#app{display:none;max-width:1180px;margin:0 auto;padding:24px 16px 80px}
+#app.stu{max-width:760px}
+.pg-title{font-size:20px;font-weight:900;margin-bottom:4px}
+.pg-sub{font-size:13px;color:var(--ink3);margin-bottom:16px}
+
+.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.tools select,.tools input[type=number]{padding:6px 8px;border:1.5px solid var(--rule);border-radius:8px;font-family:inherit;font-size:13px;background:var(--paper)}
+.sp{flex:1}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;border-bottom:2px solid var(--rule);padding-bottom:10px}
+.tab{padding:6px 14px;border-radius:999px;font-size:13px;font-weight:700;font-family:inherit;cursor:pointer;border:1.5px solid var(--rule);background:var(--paper);color:var(--ink2)}
+.tab.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.chips .lbl{font-size:12px;font-weight:800;color:var(--ink3);margin-right:2px;min-width:34px}
+.chip{padding:4px 12px;border-radius:8px;font-size:13px;font-weight:700;font-family:inherit;cursor:pointer;border:1.5px solid var(--rule);background:var(--paper);color:var(--ink2)}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.chip small{font-weight:500;opacity:.75;margin-left:3px}
+
+.btn{padding:6px 13px;border-radius:7px;font-size:13px;font-weight:700;font-family:inherit;cursor:pointer;border:1.5px solid var(--rule);background:var(--paper);color:var(--ink2);text-decoration:none;display:inline-flex;align-items:center;gap:4px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.done{background:var(--green);border-color:var(--green);color:#fff}
+.btn.warn{background:var(--amber);border-color:var(--amber);color:#fff}
+.btn.danger{color:var(--red);border-color:#fecaca}
+.btn.sm{padding:3px 9px;font-size:12px}
+.btn:disabled{opacity:.45;cursor:default}
+.btn:hover:not(:disabled){filter:brightness(.97)}
+.pill{display:inline-block;border-radius:10px;padding:1px 10px;font-size:11px;font-weight:800;background:#fef3c7;color:#b45309;white-space:nowrap}
+.pill.ok{background:#dcfce7;color:#15803d}
+.pill.no{background:#fee2e2;color:#b91c1c}
+.pill.gray{background:#f3f4f6;color:#6b7280}
+.pill.exam{background:#e0e7ff;color:#3730a3}
+.pill.perf{background:#fce7f3;color:#9d174d}
+.empty-msg{text-align:center;color:var(--ink3);padding:50px 0;font-size:15px}
+.loading{text-align:center;color:var(--ink3);padding:40px 0}
+.warn-box{background:#fef3c7;border:1px solid #fcd34d;color:#92400e;border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:12px}
+.info-box{background:var(--acc-lt);border:1px solid #bfdbfe;color:#1e3a8a;border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:12px}
+#save-st{font-size:12px;font-weight:700;color:var(--ink3)}
+#save-st.err{color:var(--red)}
+#save-st.busy{color:var(--amber)}
+
+/* 점수 표 */
+.act-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--paper);border:1px solid var(--rule);border-radius:10px;padding:8px 12px;margin-bottom:8px}
+.act-info{font-size:12px;color:var(--ink2)}
+.sheet-wrap{overflow:auto;border:1px solid var(--rule);border-radius:10px;background:var(--paper);max-height:calc(100vh - 300px);min-height:200px}
+table.sheet{border-collapse:separate;border-spacing:0;width:100%;font-size:13px}
+.sheet th{position:sticky;top:0;background:#f8fafc;z-index:2;font-weight:800;color:var(--ink2);padding:6px 8px;border-bottom:1px solid var(--rule);text-align:center;white-space:nowrap;line-height:1.3}
+.sheet th small{font-weight:500;color:var(--ink3)}
+.sheet td{padding:3px 8px;border-bottom:1px solid #f1f5f9;text-align:center;white-space:nowrap}
+.sheet td.nm{text-align:left;min-width:70px}
+.sheet td.sid{color:var(--ink3);font-family:monospace;font-size:12px}
+.sheet td.tot{font-weight:800}
+.sheet td.tot.part{color:var(--amber);font-weight:600}
+.sheet input.sc{width:64px;padding:4px 6px;border:1.5px solid var(--rule);border-radius:6px;text-align:center;font-family:inherit;font-size:14px;background:#fff}
+.sheet input.sc:focus{outline:none;border-color:var(--accent);background:var(--acc-lt)}
+.sheet input.sc.bad{border-color:var(--red);background:#fef2f2;color:var(--red)}
+.sheet tr.abs td{background:#fafafa}
+.sheet tr.abs td.nm::after{content:' 결시';font-size:11px;color:var(--amber);font-weight:700}
+.sheet tfoot td{position:sticky;bottom:0;background:#f8fafc;font-weight:700;border-top:1px solid var(--rule);color:var(--ink2)}
+.sheet .ch{font-size:13px}
+.sheet .ch.ok{color:var(--green)}
+.sheet .ch.re{color:var(--amber)}
+.tip{font-size:12px;color:var(--ink3);margin-top:8px}
+
+/* 평가 설정 */
+.as-card{background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:12px 14px;margin-bottom:10px}
+.as-card.exam{border-left:4px solid #6366f1}
+.as-card.perf{border-left:4px solid #db2777}
+.as-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.as-row input[type=text]{padding:6px 8px;border:1.5px solid var(--rule);border-radius:7px;font-family:inherit;font-size:14px}
+.as-row input[type=number]{width:72px;padding:6px 8px;border:1.5px solid var(--rule);border-radius:7px;font-family:inherit;font-size:14px;text-align:right}
+.as-row select{padding:6px 8px;border:1.5px solid var(--rule);border-radius:7px;font-family:inherit;font-size:13px}
+.it-list{margin:8px 0 4px 14px;display:flex;flex-direction:column;gap:5px}
+.it-list .as-row input[type=text]{width:220px}
+.mini{font-size:12px;color:var(--ink3)}
+.set-card{background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:12px 14px;margin:14px 0}
+.set-card .t{font-weight:900;margin-bottom:6px}
+.wsum{font-weight:800}
+.wsum.bad{color:var(--red)}
+.wsum.ok{color:var(--green)}
+.plan-ro{background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:12px 16px;margin-bottom:8px}
+
+/* 챗 보내기 창 */
+#modal{display:none;position:fixed;inset:0;z-index:2000;background:rgba(15,23,42,.45);align-items:center;justify-content:center;padding:16px}
+#modal.on{display:flex}
+.m-card{background:var(--paper);border-radius:14px;width:min(900px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.m-head{display:flex;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid var(--rule);font-weight:900;font-size:16px}
+.m-sub{font-size:12px;color:var(--ink3);padding:8px 18px 0}
+.m-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:10px 18px;overflow:hidden;min-height:0;flex:1}
+.m-list{overflow:auto;border:1px solid var(--rule);border-radius:8px;max-height:52vh}
+.m-row{display:flex;align-items:center;gap:8px;padding:5px 10px;border-bottom:1px solid #f1f5f9;font-size:13px;cursor:pointer}
+.m-row:hover{background:#f8fafc}
+.m-row.cur{background:var(--acc-lt)}
+.m-row .st{margin-left:auto;font-size:11px}
+.m-prev{white-space:pre-wrap;word-break:break-word;background:#f8fafc;border:1px solid var(--rule);border-radius:8px;padding:12px;font-family:inherit;font-size:13px;margin:0;overflow:auto;max-height:52vh}
+.m-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 18px;border-top:1px solid var(--rule)}
+#m-st{font-size:12px;color:var(--ink2);margin-right:auto}
+
+/* 학생 화면 */
+.g-card{background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:14px 18px;margin-bottom:12px}
+.g-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.g-head b{font-size:16px}
+.g-date{font-size:12px;color:var(--ink3);margin-left:auto}
+.g-items{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:8px}
+.g-items td{padding:4px 6px;border-bottom:1px solid #f1f5f9}
+.g-items td.s{text-align:right;font-weight:700;white-space:nowrap}
+.g-total{font-size:14px;color:var(--ink2)}
+.g-total .big{font-size:26px;font-weight:900;color:var(--ink)}
+.g-bar{height:8px;background:#f1f5f9;border-radius:4px;overflow:hidden;margin:6px 0}
+.g-bar i{display:block;height:100%;background:var(--accent);border-radius:4px}
+.g-avg{font-size:12px;color:var(--ink3);margin-top:4px}
+.g-abs{font-size:15px;font-weight:800;color:var(--amber)}
+.g-card.total{border:2px solid var(--accent)}
+.g-ach{display:inline-block;font-size:22px;font-weight:900;color:#fff;background:var(--accent);border-radius:8px;padding:0 12px;margin-left:10px}
+
+#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);background:#111827;color:#fff;padding:9px 18px;border-radius:10px;font-size:13px;opacity:0;pointer-events:none;transition:all .2s;z-index:3000;max-width:90vw}
+#toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+@media(max-width:720px){.m-body{grid-template-columns:1fr}.m-prev{max-height:30vh}}
+@media(max-width:520px){header{padding:0 10px}.gate-card{padding:28px 22px}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="hdr-left"></div>
+  <div class="hdr-center">
+    <span class="logo">수학 학습지<em>+</em></span>
+    <span class="hdr-ver" id="hdr-version"></span>
+  </div>
+  <div class="hdr-right" id="hdr-user" style="display:none">
+    <span id="site-nav" data-current="grades"></span>
+    <span id="hdr-name"></span>
+    <button class="hdr-btn" id="btn-logout">로그아웃</button>
+  </div>
+</header>
+
+<div id="auth-gate">
+  <div class="gate-card">
+    <h2>📒 성적</h2>
+    <p>학교 Google 계정으로 로그인하세요.</p>
+    <button class="btn-login" id="btn-login">Google 로그인</button>
+  </div>
+</div>
+
+<div id="app">
+  <div class="pg-title" id="pg-title">📒 성적</div>
+  <div class="pg-sub" id="pg-sub"></div>
+  <div id="view"><div class="loading">불러오는 중…</div></div>
+</div>
+
+<div id="modal"></div>
+<div id="toast"></div>
+
+<!-- ══════════ 순수 계산 (Firebase 와 무관 — 점검/검증_성적.js 가 이 블록만 떼어 시험한다) ══════════ -->
+<script id="grade-calc">
+window.GradeCalc = (function(){
+  var EPS = 1e-9;
+  var DEF_CUT = { A:90, B:80, C:70, D:60 };
+  var MIN_AVG_N = 5;   // 평균을 낸 학생이 이보다 적으면 평균을 알리지 않는다(몇 명뿐이면 남의 점수를 짐작할 수 있다)
+
+  function num(v){ return typeof v === 'number' && isFinite(v); }
+  function r2(x){ return Math.round((x + (x >= 0 ? EPS : -EPS)) * 100) / 100; }
+  function r1(x){ return Math.round((x + (x >= 0 ? EPS : -EPS)) * 10) / 10; }
+  /* 화면 표시용 숫자: 소수 d 자리까지(기본 2), 끝의 0 은 뺀다. 숫자가 아니면 '' */
+  function fmt(x, d){
+    if(!num(x)) return '';
+    var p = Math.pow(10, d == null ? 2 : d);
+    return String(Math.round((x + (x >= 0 ? EPS : -EPS)) * p) / p);
+  }
+  function bookId(y, g, s){ return y + '-' + g + '-' + s; }
+  function bookLabel(y, g, s){ return y + '학년도 ' + g + '학년 ' + s + '학기'; }
+  /* 지금 학기 — 한국 시간 3~8월 1학기, 9~2월 2학기 */
+  function defaultSem(d){
+    var k = new Date((d ? d.getTime() : Date.now()) + 9 * 3600 * 1000);
+    var m = k.getUTCMonth() + 1;
+    return (m >= 3 && m <= 8) ? 1 : 2;
+  }
+  function sid(email){ return String(email || '').split('@')[0]; }
+  function sortEmails(list){
+    return (list || []).slice().sort(function(a, b){ return sid(a).localeCompare(sid(b), 'ko', { numeric:true }); });
+  }
+  function uid(p){ return (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function kindLabel(k){ return k === 'exam' ? '지필평가' : '수행평가'; }
+
+  /* 점수 칸 글 → { kind:'empty'|'num'|'abs'|'bad', value, msg } (전각 숫자 허용, '결시'·'결' 은 결시) */
+  function parseCell(s, max){
+    s = String(s == null ? '' : s).replace(/[０-９．]/g, function(c){ return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).trim();
+    if(s === '') return { kind:'empty' };
+    if(/^(결시|결|absent|abs)$/i.test(s)) return { kind:'abs' };
+    s = s.replace(/\s*점$/, '');
+    if(!/^\d+(\.\d+)?$/.test(s) && !/^\.\d+$/.test(s)){
+      return { kind:'bad', msg: /^-/.test(s) ? '0점보다 작을 수 없습니다' : '숫자가 아닙니다' };
+    }
+    var v = parseFloat(s);
+    if(Math.abs(v * 100 - Math.round(v * 100)) > 1e-6) return { kind:'bad', msg:'소수 둘째 자리까지만 쓸 수 있습니다' };
+    if(max != null && num(Number(max)) && v > Number(max) + EPS) return { kind:'bad', msg:'만점(' + fmt(Number(max)) + '점)보다 큽니다' };
+    return { kind:'num', value: r2(v) };
+  }
+
+  function itemsMax(a){ return r2((a.items || []).reduce(function(s, it){ return s + (Number(it.max) || 0); }, 0)); }
+  /* 한 학생의 한 평가 기록 rec = { 문항ID: 점수, _abs: true } → 상태
+     complete: 모든 문항에 점수 · absent: 결시 표시(점수가 다 있으면 = 인정점)
+     forAvg: 평균에 넣는 학생(다 입력했고 결시 아님) · publishable: 공개할 수 있음(다 입력 또는 결시) */
+  function rowState(a, rec){
+    rec = rec || {};
+    var items = a.items || [], filled = 0, total = 0;
+    items.forEach(function(it){ var v = rec[it.id]; if(num(v)){ filled++; total += v; } });
+    var absent = !!rec._abs;
+    var complete = items.length > 0 && filled === items.length;
+    return {
+      absent: absent, filled: filled, complete: complete, total: r2(total), max: itemsMax(a),
+      empty: filled === 0 && !absent,
+      forAvg: complete && !absent,
+      publishable: complete || absent
+    };
+  }
+  function mean(xs){ return xs.length ? xs.reduce(function(s, x){ return s + x; }, 0) / xs.length : null; }
+  function avgOf(a, recs){
+    var xs = [];
+    (recs || []).forEach(function(rec){ var st = rowState(a, rec); if(st.forAvg) xs.push(st.total); });
+    return { avg: mean(xs), n: xs.length };
+  }
+  /* 평균을 알려도 되는 값 (학생 수가 적으면 null) */
+  function shownAvg(r){ return (r && r.n >= MIN_AVG_N && num(r.avg)) ? r1(r.avg) : null; }
+
+  function weightSum(book){ return r2(((book && book.assessments) || []).reduce(function(s, a){ return s + (Number(a.weight) || 0); }, 0)); }
+  /* 환산 총점 — get(평가) 가 { complete, total, max } 를 돌려준다(교사: rowState, 학생: 공개된 점수)
+     score: 반영비율 × 점수/만점 의 합 · used: 그중 점수가 있는 평가의 반영비율 합
+     done: 반영비율 합이 100 이고 반영하는 평가가 모두 있음 → 이때만 성취도를 낸다 */
+  function weighted(book, get){
+    var score = 0, used = 0, missing = [];
+    ((book && book.assessments) || []).forEach(function(a){
+      var w = Number(a.weight) || 0; if(w <= 0) return;
+      var st = get(a) || {};
+      if(st.complete && num(st.total) && st.max > 0){ score += w * st.total / st.max; used += w; }
+      else missing.push(a);
+    });
+    var ws = weightSum(book);
+    return { score: score, used: r2(used), weightSum: ws, missing: missing,
+             done: missing.length === 0 && Math.abs(ws - 100) < 1e-6 && used > 0 };
+  }
+  /* 총점 반올림: digits 0 = 소수 첫째 자리에서 반올림해 정수, 1 = 소수 첫째 자리까지 */
+  function roundTotal(x, digits){ var p = Math.pow(10, digits || 0); return Math.round((x + EPS) * p) / p; }
+  function achievement(x, cut){
+    var c = { A:DEF_CUT.A, B:DEF_CUT.B, C:DEF_CUT.C, D:DEF_CUT.D };
+    if(cut) ['A','B','C','D'].forEach(function(k){ if(num(Number(cut[k]))) c[k] = Number(cut[k]); });
+    return x >= c.A - EPS ? 'A' : x >= c.B - EPS ? 'B' : x >= c.C - EPS ? 'C' : x >= c.D - EPS ? 'D' : 'E';
+  }
+
+  /* 공개 뒤 바뀌었는지 알아보는 서명 — 평가 정의(이름·문항·만점) + 점수 */
+  function hash(str){ var h = 5381; for(var i = 0; i < str.length; i++){ h = ((h << 5) + h + str.charCodeAt(i)) | 0; } return (h >>> 0).toString(36); }
+  function defSig(a){ return JSON.stringify([a.name, a.kind, (a.items || []).map(function(it){ return [it.id, it.name, Number(it.max)]; })]); }
+  function recSig(a, rec){ rec = rec || {}; return JSON.stringify([(a.items || []).map(function(it){ return num(rec[it.id]) ? rec[it.id] : null; }), !!rec._abs]); }
+  function studentSig(a, rec){ return hash(defSig(a) + '|' + recSig(a, rec)); }
+  function classSig(a, emails, recOf){
+    return hash(defSig(a) + '|' + (emails || []).map(function(e){ return e + ':' + recSig(a, recOf(e)); }).join(';'));
+  }
+
+  /* 엑셀·구글 시트에서 복사한 글 → 2차원 배열 (줄 = 학생, 칸 = 문항) */
+  function parsePaste(text){
+    text = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+    while(text.length && text[text.length - 1] === '\n') text = text.slice(0, -1);
+    if(!text.length) return [];
+    return text.split('\n').map(function(line){
+      return line.split('\t').map(function(c){
+        c = c.trim();
+        if(c.length >= 2 && c[0] === '"' && c[c.length - 1] === '"') c = c.slice(1, -1).trim();
+        return c;
+      });
+    });
+  }
+  function csv(rows){
+    return rows.map(function(r){
+      return r.map(function(c){
+        c = c == null ? '' : String(c);
+        return /[",\r\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c;
+      }).join(',');
+    }).join('\r\n');
+  }
+
+  /* 구글 챗 1:1 안내 글 — 학생마다 자기 점수만
+     o = { name, email, year, sem, a(평가 정의), rec(기록), classAvg, gradeAvg, url } */
+  function chatText(o){
+    var a = o.a, rec = o.rec || {}, st = rowState(a, rec), items = a.items || [];
+    var who = o.name ? o.name : sid(o.email);
+    var L = [];
+    L.push(who + ' 학생, ' + o.year + '학년도 ' + o.sem + '학기 수학 ' + kindLabel(a.kind) + ' 「' + a.name + '」 점수를 알려 드립니다.');
+    L.push('');
+    if(items.length > 1){
+      items.forEach(function(it){ L.push('· ' + it.name + ': ' + fmt(rec[it.id]) + ' / ' + fmt(Number(it.max)) + '점'); });
+    }
+    L.push('*' + (items.length > 1 ? '합계' : '점수') + ': ' + fmt(st.total) + ' / ' + fmt(st.max) + '점*' + (st.absent ? ' (결시 — 인정점)' : ''));
+    var av = [];
+    if(num(o.classAvg)) av.push('학급 평균 ' + fmt(o.classAvg, 1) + '점');
+    if(num(o.gradeAvg)) av.push('학년 평균 ' + fmt(o.gradeAvg, 1) + '점');
+    if(av.length) L.push(av.join(' · '));
+    L.push('');
+    L.push('성적 페이지에서 다시 볼 수 있어요: ' + o.url);
+    L.push('궁금한 점은 이 채팅으로 편하게 질문해 주세요.');
+    return L.join('\n');
+  }
+
+  return {
+    EPS: EPS, DEF_CUT: DEF_CUT, MIN_AVG_N: MIN_AVG_N,
+    num: num, r1: r1, r2: r2, fmt: fmt, bookId: bookId, bookLabel: bookLabel, defaultSem: defaultSem,
+    sid: sid, sortEmails: sortEmails, uid: uid, kindLabel: kindLabel,
+    parseCell: parseCell, itemsMax: itemsMax, rowState: rowState, mean: mean, avgOf: avgOf, shownAvg: shownAvg,
+    weightSum: weightSum, weighted: weighted, roundTotal: roundTotal, achievement: achievement,
+    hash: hash, studentSig: studentSig, classSig: classSig, parsePaste: parsePaste, csv: csv, chatText: chatText
+  };
+})();
+</script>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, collection, doc, getDoc, getDocs, setDoc, onSnapshot, query, where, limit, writeBatch, deleteField } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const FB = {
+  apiKey:"AIzaSyAW6nJ_r0PXyWc5II6QzrOuljBsyWhX4dA",
+  authDomain:"online-worksheets.firebaseapp.com",
+  projectId:"online-worksheets",
+  storageBucket:"online-worksheets.firebasestorage.app",
+  messagingSenderId:"404110714320",
+  appId:"1:404110714320:web:cb79c555a383801f3205d5"
+};
+const SITE_URL = 'https://jmt-snug.github.io/online-worksheets/grades.html';   // 챗 안내에 붙이는 주소
+const LS_KEY = 'grades.sel.v1';
+const CHAT_CHUNK = 15;   // 한 번 요청에 보내는 학생 수 (Apps Script 실행 시간 한도 6분 안에 넉넉히)
+const GC = window.GradeCalc;
+
+const fbApp = initializeApp(FB);
+const auth = getAuth(fbApp);
+const db = getFirestore(fbApp);
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+const nowIso = () => new Date().toISOString();
+function fmtDate(iso){
+  const d = new Date(iso); if(isNaN(d)) return '';
+  return `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+}
+function toast(msg, ms){
+  const t = $('toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), ms || 2800);
+}
+
+/* ── 상태 ── */
+let user = null, role = null;          // role: 'base' 전체 권한 교사 · 'teacher' 담당 교사 · 'student'
+// 교사
+let allClasses = {};                    // 학급키 → 학급 (모든 teacher_data 문서를 합친 것)
+let myKeys = new Set();                 // 내가 입력·공개·발송할 수 있는 학급키
+let selYear = 0, selGrade = 0, selSem = 1;
+let book = null, bookExists = false;    // gradebooks 문서(정리한 것)
+let drafts = {};                        // 반 → grade_drafts 문서
+let names = {};                         // 이메일 → 이름
+let tab = 'input', selCls = '', selAid = '';
+let editBook = null, setDirty = false;  // 평가 설정 편집 중 사본
+let loadErr = '';
+const pend = new Map();                 // 저장 대기 { 반|이메일|평가|칸 : {cn,email,aid,key,val} }
+let flushTimer = null, saving = false, saveErr = '';
+const bad = new Map();                  // 잘못 입력한 칸 { 반|평가|이메일|문항 : 입력한 글 } — 저장하지 않고 빨갛게 둔다
+const nameTried = new Set();
+// 학생
+let unsubStu = null, stuDoc = null, stuSel = '', stuBooks = {};
+// 챗 창
+let chat = null;                        // { cn, a, rows:[{e,name,text,sig,sent,checked}], cur, busy }
+
+$('hdr-version').textContent = document.querySelector('meta[name="app-version"]').content;
+$('btn-login').addEventListener('click', async () => {
+  try{ await signInWithPopup(auth, new GoogleAuthProvider()); }catch(e){ alert('로그인 오류: ' + e.message); }
+});
+$('btn-logout').addEventListener('click', async () => {
+  if(pend.size || saving){ await flushNow(); }
+  signOut(auth);
+});
+window.addEventListener('beforeunload', e => {
+  if(pend.size || saving || setDirty){ e.preventDefault(); e.returnValue = ''; }
+});
+
+/* 🔐 학생 접속 확인 (qna 3.0 과 같은 규칙) — config/access 가 없거나 꺼져 있으면·읽기가 실패하면 막지 않는다 */
+async function checkEnrollment(email){
+  let acc = null;
+  try{ const s = await getDoc(doc(db, 'config', 'access')); acc = s.exists() ? s.data() : null; }catch(e){ return true; }
+  if(!Access.enforceOn(acc)) return true;
+  try{ const r = await getDoc(doc(db, 'roster', email)); return Access.enrolled(r.exists() ? r.data() : null); }
+  catch(e){ return true; }
+}
+
+onAuthStateChanged(auth, async u => {
+  if(unsubStu){ try{ unsubStu(); }catch(e){} unsubStu = null; }
+  if(!u){
+    user = null; role = null;
+    try{ Access.hideBlocked(); }catch(e){}
+    if(window.SiteNav) SiteNav.setRole(null);
+    showGate(true); return;
+  }
+  user = u;
+  const em = String(u.email || '').toLowerCase();
+  let t;
+  try{ const s = await getDoc(doc(db, 'config', 'teachers')); t = Access.teacherLists(s.exists() ? s.data() : {}); }
+  catch(e){ t = Access.teacherLists({}); }
+  role = t.full.includes(em) ? 'base' : t.all.includes(em) ? 'teacher' : 'student';
+  if(role === 'student' && !(await checkEnrollment(em))){
+    if(auth.currentUser !== u) return;
+    showGate(true);
+    Access.showBlocked({ email: u.email, onLogout: () => signOut(auth) });
+    return;
+  }
+  if(window.SiteNav) SiteNav.setRole(role);
+  $('hdr-user').style.display = 'flex';
+  $('hdr-name').textContent = u.displayName || u.email;
+  showGate(false);
+  if(role === 'student') startStudent(em);
+  else await startTeacher();
+});
+
+function showGate(on){
+  $('auth-gate').style.display = on ? 'flex' : 'none';
+  $('app').style.display = on ? 'none' : 'block';
+}
+
+/* ════════════════════════════ 학생 ════════════════════════════ */
+function startStudent(em){
+  $('app').classList.add('stu');
+  $('pg-title').textContent = '📒 내 성적';
+  $('pg-sub').innerHTML = '선생님이 <b>공개한</b> 수학 점수예요. 점수가 고쳐지면 여기에도 바로 반영돼요. 궁금한 점은 선생님께 구글 챗으로 물어보세요.';
+  $('view').innerHTML = '<div class="loading">불러오는 중…</div>';
+  unsubStu = onSnapshot(doc(db, 'grades', em), snap => {
+    stuDoc = snap.exists() ? snap.data() : {};
+    renderStudent();
+  }, err => {
+    $('view').innerHTML = `<div class="warn-box">성적을 불러오지 못했습니다: ${esc(err.message)}</div>`;
+  });
+}
+function normBook(d){
+  d = d || {};
+  return {
+    assessments: (d.assessments || []).map(a => ({
+      id: a.id || GC.uid('a'), kind: a.kind === 'exam' ? 'exam' : 'perf', name: String(a.name || ''),
+      weight: Number(a.weight) || 0,
+      items: (a.items || []).map(it => ({ id: it.id || GC.uid('i'), name: String(it.name || ''), max: Number(it.max) || 0 }))
+    })),
+    cutoffs: Object.assign({}, GC.DEF_CUT, d.cutoffs || {}),
+    round: d.round === 1 ? 1 : 0,
+    showTotal: !!d.showTotal
+  };
+}
+async function loadStuBook(b){
+  stuBooks[b] = 'loading';
+  try{ const s = await getDoc(doc(db, 'gradebooks', b)); stuBooks[b] = s.exists() ? normBook(s.data()) : null; }
+  catch(e){ stuBooks[b] = null; }
+  renderStudent();
+}
+function renderStudent(){
+  const books = Object.entries((stuDoc && stuDoc.books) || {})
+    .filter(([b, v]) => v && v.assess && Object.keys(v.assess).length)
+    .sort((x, y) => ((y[1].year || 0) - (x[1].year || 0)) || ((y[1].sem || 0) - (x[1].sem || 0)));
+  if(!books.length){ $('view').innerHTML = '<div class="empty-msg">아직 공개된 성적이 없어요.</div>'; return; }
+  if(!stuSel || !books.some(x => x[0] === stuSel)) stuSel = books[0][0];
+  if(!(stuSel in stuBooks)) loadStuBook(stuSel);
+  const bk = books.find(x => x[0] === stuSel)[1];
+  const gb = (stuBooks[stuSel] && stuBooks[stuSel] !== 'loading') ? stuBooks[stuSel] : null;
+  let h = '';
+  if(books.length > 1){
+    h += '<div class="chips">' + books.map(([b, v]) =>
+      `<button class="chip ${b === stuSel ? 'on' : ''}" data-act="stuBook" data-b="${esc(b)}">${esc(v.year)}학년도 ${esc(v.grade)}학년 ${esc(v.sem)}학기</button>`).join('') + '</div>';
+  } else {
+    h += `<div class="chips"><span class="pill gray">${esc(bk.year)}학년도 ${esc(bk.grade)}학년 ${esc(bk.sem)}학기</span></div>`;
+  }
+  const orderOf = id => { if(gb){ const i = gb.assessments.findIndex(a => a.id === id); if(i >= 0) return i; } return 1000 + ((bk.assess[id] && bk.assess[id].order) || 0); };
+  const list = Object.entries(bk.assess).map(([id, s]) => ({ id, ...s })).sort((a, b) => orderOf(a.id) - orderOf(b.id));
+  if(gb && gb.showTotal) h += totalCardHtml(gb, bk);
+  h += list.map(s => stuCardHtml(s, gb)).join('');
+  $('view').innerHTML = h;
+}
+function stuCardHtml(s, gb){
+  const items = s.items || [];
+  const w = gb ? (gb.assessments.find(a => a.id === s.id) || {}).weight : null;
+  let body;
+  if(s.absent && !s.complete){
+    body = '<div class="g-abs">결시</div><div class="g-avg">점수가 정해지면 선생님이 다시 알려 줄 거예요.</div>';
+  } else {
+    const pct = s.max > 0 ? Math.max(0, Math.min(100, s.total / s.max * 100)) : 0;
+    body = (items.length > 1 ? '<table class="g-items">' + items.map(it =>
+        `<tr><td>${esc(it.name)}</td><td class="s">${esc(GC.fmt(it.score))} / ${esc(GC.fmt(it.max))}점</td></tr>`).join('') + '</table>' : '')
+      + `<div class="g-total"><span class="big">${esc(GC.fmt(s.total))}</span> / ${esc(GC.fmt(s.max))}점${s.absent ? ' <span class="pill gray">결시 · 인정점</span>' : ''}</div>`
+      + `<div class="g-bar"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+  }
+  const av = [];
+  if(GC.num(s.classAvg)) av.push('학급 평균 ' + GC.fmt(s.classAvg, 1) + '점');
+  if(GC.num(s.gradeAvg)) av.push('학년 평균 ' + GC.fmt(s.gradeAvg, 1) + '점');
+  return `<div class="g-card">
+    <div class="g-head"><span class="pill ${s.kind === 'exam' ? 'exam' : 'perf'}">${GC.kindLabel(s.kind)}</span><b>${esc(s.name)}</b>
+      ${w ? `<span class="mini">반영 ${esc(GC.fmt(w))}%</span>` : ''}<span class="g-date">${esc(fmtDate(s.pubAt))} 공개</span></div>
+    ${body}
+    ${av.length ? `<div class="g-avg">${av.join(' · ')}</div>` : ''}
+  </div>`;
+}
+function totalCardHtml(gb, bk){
+  const w = GC.weighted(gb, a => { const s = bk.assess[a.id]; return s ? { complete: !!s.complete, total: s.total, max: s.max } : null; });
+  if(!w.used && !w.done) return '';
+  let inner;
+  if(w.done){
+    const t = GC.roundTotal(w.score, gb.round);
+    inner = `<div class="g-total"><span class="big">${esc(GC.fmt(t, gb.round))}</span> / 100점<span class="g-ach">${GC.achievement(t, gb.cutoffs)}</span></div>`;
+  } else {
+    inner = `<div class="g-total">지금까지 <span class="big">${esc(GC.fmt(w.score, 1))}</span>점 <span class="mini">(반영 비율 ${esc(GC.fmt(w.used))}% 중)</span></div>`
+      + (w.missing.length ? `<div class="g-avg">아직 남은 평가: ${w.missing.map(a => esc(a.name)).join(', ')}</div>` : '');
+  }
+  return `<div class="g-card total"><div class="g-head"><b>📊 환산 총점</b><span class="g-date">참고용 — 최종 성적은 학교 성적표 기준이에요</span></div>${inner}</div>`;
+}
+
+/* ════════════════════════════ 교사 ════════════════════════════ */
+async function startTeacher(){
+  $('pg-title').textContent = '📒 성적 관리';
+  $('pg-sub').innerHTML = role === 'base'
+    ? '평가 계획(지필·수행 평가, 하위 문항, 반영비율)을 만들고 학급별로 점수를 입력합니다. 평가마다 <b>「📢 공개」</b>를 눌러야 학생 화면에 보이고, 공개한 점수를 <b>💬 구글 챗</b>으로 보낼 수 있습니다.'
+    : '담당 학급의 점수를 입력하고 공개·발송합니다. 평가 계획(평가 종류·문항·반영비율)은 전체 권한 교사가 만듭니다.';
+  $('view').innerHTML = '<div class="loading">학급을 불러오는 중…</div>';
+  try{ await loadClasses(); }
+  catch(e){ $('view').innerHTML = `<div class="warn-box">학급을 불러오지 못했습니다: ${esc(e.message)}</div>`; return; }
+  await loadNames();
+  let saved = {};
+  try{ saved = JSON.parse(localStorage.getItem(LS_KEY) || '{}') || {}; }catch(e){}
+  selYear = Number(saved.y) || Access.schoolYear();
+  if(!yearOptions().includes(selYear)) selYear = Access.schoolYear();
+  selSem = (saved.y === selYear && (saved.s === 1 || saved.s === 2)) ? saved.s : GC.defaultSem();
+  const gs = gradeOptions();
+  selGrade = gs.includes(Number(saved.g)) ? Number(saved.g) : gs[0];
+  tab = ['input', 'summary', 'settings'].includes(saved.t) ? saved.t : 'input';
+  selCls = saved.c ? String(saved.c) : '';
+  selAid = saved.a || '';
+  await loadBook();
+}
+function saveSel(){
+  try{ localStorage.setItem(LS_KEY, JSON.stringify({ y: selYear, g: selGrade, s: selSem, t: tab, c: selCls, a: selAid })); }catch(e){}
+}
+
+/* 학급 — teacher 8.0 과 같은 기준: 모든 teacher_data 문서를 합치고, 같은 학급키는 내 문서 것을 쓴다 */
+async function loadClasses(){
+  allClasses = {}; myKeys = new Set();
+  const snap = await getDocs(collection(db, 'teacher_data'));
+  const docs = snap.docs.slice().sort((a, b) => (b.id === user.uid) - (a.id === user.uid));
+  docs.forEach(d => {
+    const cl = (d.data() && d.data().classes) || {};
+    Object.entries(cl).forEach(([k, c]) => { if(c && !allClasses[k]) allClasses[k] = c; });
+  });
+  const me = user.email.toLowerCase();
+  Object.entries(allClasses).forEach(([k, c]) => {
+    if(role === 'base' || String(c.teacher || '').toLowerCase() === me) myKeys.add(k);
+  });
+}
+/* 이름 — 채점 요약(grading_index)의 name. 없는 학생은 학급을 열 때 기록에서 찾아 학급 문서에 적어 둔다(fillNames) */
+async function loadNames(){
+  try{
+    const s = await getDocs(collection(db, 'grading_index'));
+    s.forEach(d => { const n = d.data().name; if(n) names[d.id.toLowerCase()] = n; });
+  }catch(e){ console.warn('[이름 불러오기 실패 — 학번만 보입니다]', e.message); }
+}
+async function fillNames(cn){
+  const miss = classEmails(cn).filter(e => !names[e] && !nameTried.has(e));
+  if(!miss.length) return;
+  miss.forEach(e => nameTried.add(e));
+  const found = {};
+  await Promise.all(miss.map(async e => {
+    try{
+      const s = await getDocs(query(collection(db, 'records', e, 'worksheets'), limit(1)));
+      s.forEach(d => { const n = d.data().studentName; if(n) found[e] = n; });
+    }catch(err){}
+  }));
+  if(!Object.keys(found).length) return;
+  Object.assign(names, found);
+  const d = ensureDraft(cn); d.names = Object.assign({}, d.names || {}, found);
+  setDoc(doc(db, 'grade_drafts', draftId(cn)), { ...baseFields(cn), names: found }, { merge: true }).catch(() => {});
+  document.querySelectorAll('[data-name]').forEach(td => { const e = td.dataset.name; if(found[e]) td.textContent = found[e]; });
+}
+
+const bid = () => GC.bookId(selYear, selGrade, selSem);
+const draftId = cn => bid() + '_' + cn;
+const baseFields = cn => ({ bookId: bid(), year: selYear, grade: selGrade, sem: selSem, classNum: String(cn) });
+function yearOptions(){
+  const ys = new Set([Access.schoolYear()]);
+  Object.entries(allClasses).forEach(([k, c]) => { const y = Access.yearOf(c); if(y && (role === 'base' || myKeys.has(k))) ys.add(y); });
+  return [...ys].sort((a, b) => b - a);
+}
+function gradeOptions(){
+  const gs = new Set();
+  Object.entries(allClasses).forEach(([k, c]) => {
+    if(String(c.year) === String(selYear) && (role === 'base' || myKeys.has(k))){ const g = parseInt(c.grade, 10); if(g) gs.add(g); }
+  });
+  const out = [...gs].sort((a, b) => a - b);
+  return out.length ? out : [1, 2, 3];
+}
+/* 이 학년도·학년의 모든 학급 [{key, cn, cls}] (반 번호 순) */
+function gradeClasses(){
+  return Object.entries(allClasses)
+    .filter(([k, c]) => String(c.year) === String(selYear) && String(c.grade) === String(selGrade))
+    .map(([k, c]) => ({ key: k, cn: String(c.classNum), cls: c }))
+    .sort((a, b) => (parseInt(a.cn, 10) || 0) - (parseInt(b.cn, 10) || 0));
+}
+const myClasses = () => gradeClasses().filter(x => myKeys.has(x.key));
+function classEmails(cn){
+  const x = gradeClasses().find(x => x.cn === String(cn));
+  return GC.sortEmails(((x && x.cls.students) || []).map(e => String(e).toLowerCase()));
+}
+const curA = () => (book && book.assessments.find(a => a.id === selAid)) || null;
+
+async function loadBook(){
+  await flushNow();
+  book = null; bookExists = false; drafts = {}; editBook = null; setDirty = false; loadErr = '';
+  $('view').innerHTML = '<div class="loading">불러오는 중…</div>';
+  const b = bid();
+  try{
+    const [bs, ds] = await Promise.all([
+      getDoc(doc(db, 'gradebooks', b)),
+      getDocs(query(collection(db, 'grade_drafts'), where('bookId', '==', b)))
+    ]);
+    bookExists = bs.exists();
+    book = normBook(bookExists ? bs.data() : {});
+    ds.forEach(d => {
+      const x = d.data();
+      x.scores = x.scores || {}; x.pub = x.pub || {}; x.sent = x.sent || {};
+      drafts[String(x.classNum)] = x;
+      Object.entries(x.names || {}).forEach(([e, n]) => { if(n && !names[e]) names[e] = n; });
+    });
+  }catch(e){
+    book = normBook({});
+    loadErr = /permission|insufficient/i.test(e.message || '')
+      ? 'Firestore 규칙에 성적(gradebooks·grade_drafts·grades) 블록이 아직 게시되지 않았습니다. 프로젝트 폴더의 firestore.rules.txt 를 콘솔에 다시 게시해 주세요.'
+      : '불러오기 실패: ' + e.message;
+  }
+  const mine = myClasses();
+  if(!mine.some(x => x.cn === selCls)) selCls = mine.length ? mine[0].cn : '';
+  if(!book.assessments.some(a => a.id === selAid)) selAid = book.assessments.length ? book.assessments[0].id : '';
+  if(tab === 'settings') editBook = JSON.parse(JSON.stringify(book));
+  render();
+}
+
+function ensureDraft(cn){
+  cn = String(cn);
+  if(!drafts[cn]) drafts[cn] = { ...baseFields(cn), scores: {}, pub: {}, sent: {}, names: {} };
+  const d = drafts[cn];
+  d.scores = d.scores || {}; d.pub = d.pub || {}; d.sent = d.sent || {};
+  return d;
+}
+/* 한 학생의 한 평가 기록 — 이 반 문서 것, 없으면(반을 옮긴 학생) 같은 학기 다른 반 문서에서 찾는다 */
+function recFor(email, aid, cn){
+  const own = drafts[cn] && drafts[cn].scores && drafts[cn].scores[email] && drafts[cn].scores[email][aid];
+  if(own) return own;
+  for(const [k, d] of Object.entries(drafts)){
+    if(k === String(cn)) continue;
+    const r = d.scores && d.scores[email] && d.scores[email][aid];
+    if(r && Object.keys(r).length) return r;
+  }
+  return {};
+}
+
+/* ── 저장 (칸 단위, 0.7초 모아서) ── */
+function setCell(cn, email, aid, key, val){
+  const d = ensureDraft(cn);
+  const se = d.scores[email] = d.scores[email] || {};
+  if(!se[aid]){
+    const fb = recFor(email, aid, cn);   // 다른 반 문서에 있던 기록은 통째로 이 반 문서로 옮겨 적는다
+    se[aid] = { ...fb };
+    Object.entries(fb).forEach(([k, v]) => { if(k !== key) queueSave(cn, email, aid, k, v); });
+  }
+  if(val == null) delete se[aid][key]; else se[aid][key] = val;
+  queueSave(cn, email, aid, key, val);
+}
+/* 저장 대기 항목은 「어느 문서에 쓸지」(did·base)를 넣을 때 정해 둔다 — 저장 전에 학기를 바꿔도 엉뚱한 문서에 쓰지 않게 */
+function queueSave(cn, email, aid, key, val){
+  const did = draftId(cn);
+  pend.set([did, email, aid, key].join('|'), { did, base: baseFields(cn), email, aid, key, val });
+  clearTimeout(flushTimer); flushTimer = setTimeout(flush, 700);
+  showSave();
+}
+async function flush(){
+  if(saving || !pend.size) return;
+  saving = true; showSave();
+  const items = [...pend.values()]; pend.clear();
+  const byDoc = {};
+  items.forEach(it => {
+    const g = byDoc[it.did] = byDoc[it.did] || { base: it.base, scores: {} };
+    const se = g.scores[it.email] = g.scores[it.email] || {};
+    const sa = se[it.aid] = se[it.aid] || {};
+    sa[it.key] = it.val == null ? deleteField() : it.val;
+  });
+  try{
+    const at = nowIso();
+    await Promise.all(Object.entries(byDoc).map(([did, g]) =>
+      setDoc(doc(db, 'grade_drafts', did), { ...g.base, scores: g.scores, updatedAt: at, updatedBy: user.email }, { merge: true })));
+    saveErr = '';
+  }catch(e){
+    saveErr = e.message || String(e);
+    items.forEach(it => { const k = [it.did, it.email, it.aid, it.key].join('|'); if(!pend.has(k)) pend.set(k, it); });
+  }
+  saving = false; showSave();
+  if(pend.size && !saveErr){ clearTimeout(flushTimer); flushTimer = setTimeout(flush, 300); }
+}
+async function flushNow(){
+  clearTimeout(flushTimer);
+  for(let i = 0; i < 100 && (saving || pend.size); i++){
+    if(!saving){ await flush(); if(saveErr) break; }
+    else await new Promise(r => setTimeout(r, 100));
+  }
+}
+function showSave(){
+  const el = $('save-st'); if(!el) return;
+  el.className = '';
+  if(saveErr){ el.className = 'err'; el.innerHTML = `⚠️ 저장 실패 (${esc(saveErr.slice(0, 60))}) <button class="btn sm" data-act="retrySave">다시 시도</button>`; }
+  else if(saving || pend.size){ el.className = 'busy'; el.textContent = '저장 중…'; }
+  else el.textContent = '✓ 저장됨';
+}
+
+/* ── 공개 상태 ── */
+function pubState(cn, a){
+  const p = drafts[cn] && drafts[cn].pub && drafts[cn].pub[a.id];
+  if(!p) return { state: 'none' };
+  const sig = GC.classSig(a, classEmails(cn), e => recFor(e, a.id, cn));
+  return { state: p.sig === sig ? 'ok' : 'changed', p };
+}
+function chatMark(cn, a, e){
+  const s = drafts[cn] && drafts[cn].sent && drafts[cn].sent[a.id] && drafts[cn].sent[a.id][e];
+  if(!s) return '';
+  return s.sig === GC.studentSig(a, recFor(e, a.id, cn)) ? 'ok' : 're';
+}
+function classAvgOf(cn, a){ return GC.avgOf(a, classEmails(cn).map(e => recFor(e, a.id, cn))); }
+function gradeAvgOf(a){
+  const recs = [];
+  gradeClasses().forEach(x => classEmails(x.cn).forEach(e => recs.push(recFor(e, a.id, x.cn))));
+  return GC.avgOf(a, recs);
+}
+
+/* ════════ 그리기 ════════ */
+function render(){
+  saveSel();
+  const ys = yearOptions(), gs = gradeOptions();
+  let h = `<div class="tools">
+    <select data-act="selYear">${ys.map(y => `<option value="${y}" ${y === selYear ? 'selected' : ''}>${y}학년도</option>`).join('')}</select>
+    <select data-act="selGrade">${gs.map(g => `<option value="${g}" ${g === selGrade ? 'selected' : ''}>${g}학년</option>`).join('')}</select>
+    <select data-act="selSem"><option value="1" ${selSem === 1 ? 'selected' : ''}>1학기</option><option value="2" ${selSem === 2 ? 'selected' : ''}>2학기</option></select>
+    <span class="sp"></span><span id="save-st"></span>
+  </div>
+  <div class="tabs">
+    <button class="tab ${tab === 'input' ? 'on' : ''}" data-act="tab" data-t="input">✏️ 점수 입력</button>
+    <button class="tab ${tab === 'summary' ? 'on' : ''}" data-act="tab" data-t="summary">📋 종합</button>
+    <button class="tab ${tab === 'settings' ? 'on' : ''}" data-act="tab" data-t="settings">⚙️ 평가 설정</button>
+  </div>`;
+  if(loadErr) h += `<div class="warn-box">${esc(loadErr)}</div>`;
+  h += '<div id="tab-body"></div>';
+  $('view').innerHTML = h;
+  showSave();
+  renderTab();
+}
+function renderTab(){
+  const box = $('tab-body'); if(!box) return;
+  if(tab === 'settings'){ box.innerHTML = settingsHtml(); return; }
+  if(!book.assessments.length){
+    box.innerHTML = `<div class="empty-msg">${esc(GC.bookLabel(selYear, selGrade, selSem))} 평가 계획이 아직 없습니다.<br><br>
+      ${role === 'base' ? '<button class="btn primary" data-act="tab" data-t="settings">⚙️ 평가 설정에서 만들기</button>' : '전체 권한 교사가 「⚙️ 평가 설정」에서 먼저 만들어야 합니다.'}</div>`;
+    return;
+  }
+  const mine = myClasses();
+  if(!mine.length){
+    box.innerHTML = `<div class="empty-msg">${selYear}학년도 ${selGrade}학년에 ${role === 'base' ? '학급이 없습니다 — 관리 화면 「🏫 학급 관리」에서 먼저 학급을 만드세요.' : '담당 학급이 없습니다.'}</div>`;
+    return;
+  }
+  let h = '<div class="chips"><span class="lbl">학급</span>' + mine.map(x =>
+    `<button class="chip ${x.cn === selCls ? 'on' : ''}" data-act="cls" data-cn="${esc(x.cn)}">${esc(x.cn)}반<small>${(x.cls.students || []).length}명</small></button>`).join('') + '</div>';
+  if(tab === 'input'){
+    h += '<div class="chips"><span class="lbl">평가</span>' + book.assessments.map(a => {
+      const ps = pubState(selCls, a);
+      const mark = ps.state === 'ok' ? ' 📢' : ps.state === 'changed' ? ' ⚠️' : '';
+      return `<button class="chip ${a.id === selAid ? 'on' : ''}" data-act="as" data-aid="${esc(a.id)}">${esc(a.name || '(이름 없음)')}<small>${a.kind === 'exam' ? '지필' : '수행'}${mark}</small></button>`;
+    }).join('') + '</div>';
+    h += '<div id="sheet-box"></div>';
+    box.innerHTML = h;
+    renderSheet();
+    fillNames(selCls);
+  } else {
+    h += '<div id="sheet-box"></div>';
+    box.innerHTML = h;
+    renderSummary();
+    fillNames(selCls);
+  }
+}
+
+/* ── ✏️ 점수 입력 표 ── */
+function renderSheet(){
+  const box = $('sheet-box'); if(!box) return;
+  const a = curA(); const cn = selCls;
+  if(!a){ box.innerHTML = ''; return; }
+  const emails = classEmails(cn);
+  if(!emails.length){ box.innerHTML = '<div class="empty-msg">이 학급에 등록된 학생이 없습니다.</div>'; return; }
+  const items = a.items || [];
+  let h = `<div class="act-bar" id="act-bar">${actBarHtml(cn, a)}</div>`;
+  h += `<div class="sheet-wrap"><table class="sheet"><thead><tr><th>번호</th><th style="text-align:left">이름</th>`
+    + items.map(it => `<th>${esc(it.name || '')}<br><small>/${esc(GC.fmt(it.max))}</small></th>`).join('')
+    + `<th>${items.length > 1 ? '합계' : '점수'}<br><small>/${esc(GC.fmt(GC.itemsMax(a)))}</small></th><th>결시</th><th title="구글 챗 발송">챗</th></tr></thead><tbody>`;
+  emails.forEach((e, r) => {
+    const rec = recFor(e, a.id, cn);
+    h += `<tr data-row="${esc(e)}" class="${rec._abs ? 'abs' : ''}"><td class="sid">${esc(GC.sid(e))}</td><td class="nm" data-name="${esc(e)}">${esc(names[e] || '')}</td>`
+      + items.map((it, c) => {
+        const bk = bad.get([cn, a.id, e, it.id].join('|'));
+        const v = bk != null ? bk : GC.fmt(rec[it.id]);
+        return `<td><input class="sc${bk != null ? ' bad' : ''}" data-e="${esc(e)}" data-i="${esc(it.id)}" data-r="${r}" data-c="${c}" value="${esc(v)}" inputmode="decimal" autocomplete="off"></td>`;
+      }).join('')
+      + `<td class="tot" data-tot="${esc(e)}"></td><td><input type="checkbox" data-act="abs" data-e="${esc(e)}" ${rec._abs ? 'checked' : ''}></td><td class="ch" data-ch="${esc(e)}"></td></tr>`;
+  });
+  h += `</tbody><tfoot><tr id="foot-row"></tr></tfoot></table></div>
+    <div class="tip">💡 <b>Enter·↓</b> 아래 학생, <b>↑</b> 위 학생, <b>Tab</b> 옆 문항. 엑셀·구글 시트에서 <b>여러 칸을 복사해 첫 칸에 붙여 넣으면</b> 아래·오른쪽으로 채워집니다(학생 순서 = 학번 순).
+    「결시」라고 쓰거나 붙여 넣으면 결시로 표시됩니다. 결시생에게 인정점을 주려면 결시를 표시한 채 점수를 넣으세요(평균에서는 빠집니다). 입력하면 바로 저장되지만 <b>학생에게는 「📢 공개」를 눌러야</b> 보입니다.</div>`;
+  box.innerHTML = h;
+  emails.forEach(e => refreshRow(e));
+  refreshFoot();
+}
+function refreshRow(e){
+  const a = curA(); if(!a) return;
+  const rec = recFor(e, a.id, selCls), st = GC.rowState(a, rec);
+  const td = document.querySelector(`[data-tot="${CSS.escape(e)}"]`);
+  if(td){
+    td.className = 'tot' + (st.complete ? '' : ' part');
+    td.textContent = st.complete ? GC.fmt(st.total) : st.filled ? GC.fmt(st.total) + ' …' : (st.absent ? '결시' : '');
+    td.title = st.complete ? '' : st.filled ? `${st.filled}/${(a.items || []).length}문항 입력` : '';
+  }
+  const tr = document.querySelector(`tr[data-row="${CSS.escape(e)}"]`);
+  if(tr) tr.classList.toggle('abs', st.absent);
+  const ch = document.querySelector(`[data-ch="${CSS.escape(e)}"]`);
+  if(ch){
+    const m = chatMark(selCls, a, e);
+    const s = m && drafts[selCls].sent[a.id][e];
+    ch.className = 'ch ' + m;
+    ch.textContent = m === 'ok' ? '✓' : m === 're' ? '↻' : '';
+    ch.title = m === 'ok' ? `보냄 ${fmtDate(s.at)}` : m === 're' ? `보낸 뒤 점수가 바뀜 (${fmtDate(s.at)})` : '';
+  }
+}
+function refreshFoot(){
+  const a = curA(); const row = $('foot-row'); if(!a || !row) return;
+  const emails = classEmails(selCls);
+  const recs = emails.map(e => recFor(e, a.id, selCls));
+  const sts = recs.map(r => GC.rowState(a, r));
+  const avgItem = it => { const xs = []; recs.forEach((r, i) => { if(sts[i].forAvg) xs.push(r[it.id]); }); const m = GC.mean(xs); return m == null ? '' : GC.fmt(m, 1); };
+  const tot = GC.avgOf(a, recs);
+  row.innerHTML = `<td colspan="2" style="text-align:left">학급 평균 <span class="mini">(${tot.n}명)</span></td>`
+    + (a.items || []).map(it => `<td>${avgItem(it)}</td>`).join('')
+    + `<td>${tot.avg == null ? '' : GC.fmt(tot.avg, 1)}</td><td></td><td></td>`;
+  const bar = $('act-bar'); if(bar) bar.innerHTML = actBarHtml(selCls, a);
+}
+function actBarHtml(cn, a){
+  const ps = pubState(cn, a);
+  const emails = classEmails(cn);
+  const sts = emails.map(e => GC.rowState(a, recFor(e, a.id, cn)));
+  const done = sts.filter(s => s.complete).length;
+  const absOnly = sts.filter(s => s.absent && !s.complete).length;
+  const partial = sts.filter(s => !s.publishable && !s.empty).length;
+  const sentN = emails.filter(e => chatMark(cn, a, e) === 'ok').length;
+  const pill = ps.state === 'none' ? '<span class="pill gray">미공개 — 학생에게 안 보임</span>'
+    : ps.state === 'ok' ? `<span class="pill ok">📢 공개됨 · ${esc(fmtDate(ps.p.at))}</span>`
+    : '<span class="pill no">⚠️ 공개한 뒤 점수가 바뀜 — 다시 공개해야 학생에게 반영</span>';
+  const multi = myClasses().length > 1;
+  return `${pill}
+    <span class="act-info">입력 완료 ${done}/${emails.length}명${absOnly ? ` · 결시 ${absOnly}` : ''}${partial ? ` · <b style="color:var(--amber)">입력 중 ${partial}</b>` : ''}${ps.state !== 'none' ? ` · 챗 보냄 ${sentN}명` : ''}</span>
+    <span class="sp"></span>
+    ${ps.state === 'ok' ? '' : `<button class="btn ${ps.state === 'changed' ? 'warn' : 'primary'}" data-act="publish">📢 ${ps.state === 'changed' ? '다시 공개' : '이 반에 공개'}</button>`}
+    ${multi ? '<button class="btn" data-act="publishAll" title="내 학급 모두에 이 평가를 공개(또는 다시 공개)합니다">📢 내 모든 반</button>' : ''}
+    ${ps.state !== 'none' ? '<button class="btn danger sm" data-act="unpublish">공개 취소</button>' : ''}
+    <button class="btn" data-act="openChat" ${ps.state === 'ok' ? '' : 'disabled title="공개한 점수만 보낼 수 있습니다"'}>💬 챗 보내기</button>
+    <button class="btn sm" data-act="csvSheet">⬇ CSV</button>`;
+}
+
+/* ── 📋 종합 ── */
+function renderSummary(){
+  const box = $('sheet-box'); if(!box) return;
+  const cn = selCls, A = book.assessments, emails = classEmails(cn);
+  if(!emails.length){ box.innerHTML = '<div class="empty-msg">이 학급에 등록된 학생이 없습니다.</div>'; return; }
+  const ws = GC.weightSum(book);
+  let h = '';
+  if(Math.abs(ws - 100) > 1e-6) h += `<div class="warn-box">반영비율 합이 ${esc(GC.fmt(ws))}% 입니다 — 100% 가 되어야 성취도를 냅니다(「⚙️ 평가 설정」).</div>`;
+  h += `<div class="act-bar"><span class="act-info">점수는 지금 입력된 값(공개 전 포함)입니다. 환산 총점 = 반영비율 × 점수 ÷ 만점의 합,
+    ${book.round === 1 ? '소수 첫째 자리까지' : '소수 첫째 자리에서 반올림한 정수'}로 성취도(A ${esc(book.cutoffs.A)}·B ${esc(book.cutoffs.B)}·C ${esc(book.cutoffs.C)}·D ${esc(book.cutoffs.D)} 이상)를 냅니다.
+    학생 화면에 환산 총점은 <b>${book.showTotal ? '보입니다' : '보이지 않습니다'}</b>.</span><span class="sp"></span><button class="btn sm" data-act="csvSummary">⬇ CSV</button></div>`;
+  h += `<div class="sheet-wrap"><table class="sheet"><thead><tr><th>번호</th><th style="text-align:left">이름</th>`
+    + A.map(a => `<th>${esc(a.name)}<br><small>${a.weight ? esc(GC.fmt(a.weight)) + '%' : '반영 안 함'} · /${esc(GC.fmt(GC.itemsMax(a)))}</small></th>`).join('')
+    + `<th>환산 총점<br><small>/${esc(GC.fmt(ws))}</small></th><th>성취도</th></tr></thead><tbody>`;
+  const doneTotals = [];
+  summaryRows(cn).forEach(r => {
+    h += `<tr><td class="sid">${esc(GC.sid(r.e))}</td><td class="nm" data-name="${esc(r.e)}">${esc(names[r.e] || '')}</td>`
+      + r.cells.map(c => `<td class="${c.cls}">${c.html}</td>`).join('')
+      + `<td class="tot ${r.w.done ? '' : 'part'}">${r.totalText}</td><td><b>${r.ach}</b></td></tr>`;
+    if(r.w.done) doneTotals.push(r.rounded);
+  });
+  const avgRow = A.map(a => { const r = classAvgOf(cn, a); return `<td>${r.avg == null ? '' : GC.fmt(r.avg, 1)}</td>`; }).join('');
+  const m = GC.mean(doneTotals);
+  h += `</tbody><tfoot><tr><td colspan="2" style="text-align:left">학급 평균</td>${avgRow}<td>${m == null ? '' : GC.fmt(m, 1)}</td><td></td></tr></tfoot></table></div>
+    <div class="tip">💡 「입력 중」= 문항 일부만 입력됨 · 「결시」= 결시 표시만 있고 점수 없음 · 환산 총점 옆 (반영 n%) = 아직 점수가 없는 평가가 있어 일부만 더한 값</div>`;
+  box.innerHTML = h;
+}
+function summaryRows(cn){
+  return classEmails(cn).map(e => {
+    const cells = book.assessments.map(a => {
+      const st = GC.rowState(a, recFor(e, a.id, cn));
+      if(st.complete) return { cls: '', html: esc(GC.fmt(st.total)) + (st.absent ? ' <span class="mini">인정</span>' : ''), text: GC.fmt(st.total) + (st.absent ? '(인정점)' : '') };
+      if(st.absent) return { cls: 'mini', html: '결시', text: '결시' };
+      if(st.filled) return { cls: 'mini', html: '입력 중', text: '입력 중' };
+      return { cls: 'mini', html: '—', text: '' };
+    });
+    const w = GC.weighted(book, a => GC.rowState(a, recFor(e, a.id, cn)));
+    const rounded = GC.roundTotal(w.score, book.round);
+    const totalText = w.done ? esc(GC.fmt(rounded, book.round))
+      : w.used > 0 ? `${esc(GC.fmt(w.score, 1))} <span class="mini">(반영 ${esc(GC.fmt(w.used))}%)</span>` : '';
+    return { e, cells, w, rounded, totalText, ach: w.done ? GC.achievement(rounded, book.cutoffs) : '' };
+  });
+}
+
+/* ── ⚙️ 평가 설정 ── */
+const TEMPLATE = () => [
+  { id: GC.uid('a'), kind: 'exam', name: '중간고사', weight: 30, items: [{ id: GC.uid('i'), name: '점수', max: 100 }] },
+  { id: GC.uid('a'), kind: 'exam', name: '기말고사', weight: 30, items: [{ id: GC.uid('i'), name: '점수', max: 100 }] },
+  { id: GC.uid('a'), kind: 'perf', name: '수행평가 1', weight: 40, items: [{ id: GC.uid('i'), name: '1번', max: 10 }, { id: GC.uid('i'), name: '2번', max: 10 }] }
+];
+function pubClassesOf(aid){ return Object.entries(drafts).filter(([cn, d]) => d.pub && d.pub[aid]).map(([cn]) => cn + '반'); }
+function settingsHtml(){
+  const label = esc(GC.bookLabel(selYear, selGrade, selSem));
+  if(role !== 'base'){
+    if(!book.assessments.length) return `<div class="empty-msg">${label} 평가 계획이 아직 없습니다. 전체 권한 교사가 만듭니다.</div>`;
+    return `<div class="info-box">평가 계획은 전체 권한 교사만 고칠 수 있습니다. 여기서는 확인만 가능합니다.</div>`
+      + book.assessments.map(a => `<div class="plan-ro"><span class="pill ${a.kind}">${GC.kindLabel(a.kind)}</span> <b>${esc(a.name)}</b>
+        <span class="mini">반영 ${esc(GC.fmt(a.weight))}% · 만점 ${esc(GC.fmt(GC.itemsMax(a)))}점</span><div class="mini">${(a.items || []).map(it => esc(it.name) + ' ' + esc(GC.fmt(it.max)) + '점').join(' · ')}</div></div>`).join('')
+      + `<div class="plan-ro mini">성취도 기준 A ${esc(book.cutoffs.A)} · B ${esc(book.cutoffs.B)} · C ${esc(book.cutoffs.C)} · D ${esc(book.cutoffs.D)} 이상 · 총점 ${book.round === 1 ? '소수 첫째 자리까지' : '정수(소수 첫째 자리에서 반올림)'} · 학생 화면 환산 총점 ${book.showTotal ? '보임' : '안 보임'}</div>`;
+  }
+  if(!editBook) editBook = JSON.parse(JSON.stringify(book));
+  const eb = editBook;
+  let h = `<div class="info-box"><b>${label}</b> 평가 계획 — 모든 반이 함께 씁니다. 문항을 고치거나 지워도 입력된 다른 점수는 그대로입니다(문항마다 따로 저장).
+    이미 공개한 평가를 고치면 그 반은 「다시 공개」가 필요하다고 표시됩니다.${bookExists ? '' : ' <b>아직 저장되지 않은 새 계획입니다.</b>'}</div>`;
+  if(!eb.assessments.length){
+    h += `<div class="empty-msg" style="padding:24px 0">평가가 없습니다. <button class="btn primary" data-act="tmpl">기본 틀로 채우기</button>
+      <div class="mini" style="margin-top:6px">중간고사 30% · 기말고사 30% · 수행평가 40% (문항 2개) — 채운 뒤 고치면 됩니다.</div></div>`;
+  }
+  eb.assessments.forEach((a, ai) => {
+    const pubs = pubClassesOf(a.id);
+    h += `<div class="as-card ${a.kind}">
+      <div class="as-row">
+        <select data-f="kind" data-ai="${ai}"><option value="exam" ${a.kind === 'exam' ? 'selected' : ''}>지필평가</option><option value="perf" ${a.kind === 'perf' ? 'selected' : ''}>수행평가</option></select>
+        <input type="text" data-f="name" data-ai="${ai}" value="${esc(a.name)}" placeholder="평가 이름 (예: 서술형 평가)" style="flex:1;min-width:160px">
+        <span class="mini">반영비율</span><input type="number" data-f="weight" data-ai="${ai}" value="${esc(a.weight)}" min="0" max="100" step="any"><span class="mini">%</span>
+        <button class="btn sm" data-act="aUp" data-ai="${ai}" ${ai === 0 ? 'disabled' : ''}>▲</button>
+        <button class="btn sm" data-act="aDown" data-ai="${ai}" ${ai === eb.assessments.length - 1 ? 'disabled' : ''}>▼</button>
+        <button class="btn sm danger" data-act="aDel" data-ai="${ai}">🗑</button>
+      </div>
+      ${pubs.length ? `<div class="mini" style="margin-top:4px">📢 공개된 반: ${esc(pubs.join(', '))}</div>` : ''}
+      <div class="it-list">
+        ${(a.items || []).map((it, ii) => `<div class="as-row"><span class="mini" style="width:18px">${ii + 1}</span>
+          <input type="text" data-f="iname" data-ai="${ai}" data-ii="${ii}" value="${esc(it.name)}" placeholder="문항 이름 (예: 1번 함수의 뜻)">
+          <span class="mini">만점</span><input type="number" data-f="imax" data-ai="${ai}" data-ii="${ii}" value="${esc(it.max)}" min="0" step="any"><span class="mini">점</span>
+          <button class="btn sm danger" data-act="iDel" data-ai="${ai}" data-ii="${ii}" ${(a.items || []).length <= 1 ? 'disabled' : ''}>✕</button></div>`).join('')}
+        <div class="as-row"><button class="btn sm" data-act="iAdd" data-ai="${ai}">+ 문항</button><span class="mini">만점 합계 <b id="amax-${ai}">${esc(GC.fmt(GC.itemsMax(a)))}</b>점</span></div>
+      </div>
+    </div>`;
+  });
+  const ws = GC.weightSum(eb);
+  h += `<div class="as-row" style="margin:6px 0 4px"><button class="btn" data-act="addExam">+ 지필평가</button><button class="btn" data-act="addPerf">+ 수행평가</button>
+      <span class="sp"></span><span class="mini">반영비율 합</span> <span id="wsum" class="wsum ${Math.abs(ws - 100) < 1e-6 ? 'ok' : 'bad'}">${esc(GC.fmt(ws))}%</span></div>
+    <div class="set-card"><div class="t">학기 설정</div>
+      <div class="as-row"><span class="mini">성취도 기준(이상)</span>
+        ${['A', 'B', 'C', 'D'].map(k => `<b>${k}</b><input type="number" data-f="cut${k}" value="${esc(eb.cutoffs[k])}" min="0" max="100" step="any">`).join('')}
+        <span class="mini">그 밖 E</span></div>
+      <div class="as-row" style="margin-top:6px"><span class="mini">환산 총점</span>
+        <select data-f="round"><option value="0" ${eb.round === 1 ? '' : 'selected'}>정수 (소수 첫째 자리에서 반올림)</option><option value="1" ${eb.round === 1 ? 'selected' : ''}>소수 첫째 자리까지</option></select></div>
+      <label class="as-row" style="margin-top:8px;cursor:pointer"><input type="checkbox" data-f="showTotal" ${eb.showTotal ? 'checked' : ''}>
+        <span>학생 화면에 <b>환산 총점·성취도</b> 보이기 <span class="mini">(공개된 평가로만 계산 · 「참고용 — 최종 성적은 학교 성적표 기준」 안내가 함께 보입니다)</span></span></label>
+    </div>
+    <div class="as-row"><button class="btn primary" data-act="saveBook">💾 평가 계획 저장</button><button class="btn" data-act="revertBook" ${setDirty ? '' : 'disabled'}>되돌리기</button>
+      <span class="mini" id="set-dirty">${setDirty ? '저장하지 않은 변경이 있습니다' : ''}</span></div>`;
+  return h;
+}
+function onSettingInput(t){
+  if(!editBook) return;
+  const f = t.dataset.f, ai = Number(t.dataset.ai), ii = Number(t.dataset.ii);
+  const a = editBook.assessments[ai];
+  if(f === 'kind'){ a.kind = t.value === 'exam' ? 'exam' : 'perf'; const card = t.closest('.as-card'); if(card) card.className = 'as-card ' + a.kind; }
+  else if(f === 'name') a.name = t.value;
+  else if(f === 'weight') a.weight = t.value === '' ? 0 : Number(t.value);
+  else if(f === 'iname') a.items[ii].name = t.value;
+  else if(f === 'imax'){ a.items[ii].max = t.value === '' ? 0 : Number(t.value); const s = $('amax-' + ai); if(s) s.textContent = GC.fmt(GC.itemsMax(a)); }
+  else if(/^cut[ABCD]$/.test(f)) editBook.cutoffs[f.slice(3)] = Number(t.value);
+  else if(f === 'round') editBook.round = t.value === '1' ? 1 : 0;
+  else if(f === 'showTotal') editBook.showTotal = t.checked;
+  setDirty = true;
+  const ws = GC.weightSum(editBook), w = $('wsum');
+  if(w){ w.textContent = GC.fmt(ws) + '%'; w.className = 'wsum ' + (Math.abs(ws - 100) < 1e-6 ? 'ok' : 'bad'); }
+  const dl = $('set-dirty'); if(dl) dl.textContent = '저장하지 않은 변경이 있습니다';
+  const rv = document.querySelector('[data-act="revertBook"]'); if(rv) rv.disabled = false;
+}
+function settingsAct(act, t){
+  const eb = editBook; const ai = Number(t.dataset.ai), ii = Number(t.dataset.ii);
+  if(act === 'tmpl') eb.assessments = TEMPLATE();
+  else if(act === 'addExam') eb.assessments.push({ id: GC.uid('a'), kind: 'exam', name: '', weight: 0, items: [{ id: GC.uid('i'), name: '점수', max: 100 }] });
+  else if(act === 'addPerf') eb.assessments.push({ id: GC.uid('a'), kind: 'perf', name: '', weight: 0, items: [{ id: GC.uid('i'), name: '1번', max: 10 }] });
+  else if(act === 'aUp' && ai > 0) eb.assessments.splice(ai - 1, 0, eb.assessments.splice(ai, 1)[0]);
+  else if(act === 'aDown' && ai < eb.assessments.length - 1) eb.assessments.splice(ai + 1, 0, eb.assessments.splice(ai, 1)[0]);
+  else if(act === 'aDel'){
+    const a = eb.assessments[ai];
+    const pubs = pubClassesOf(a.id);
+    if(pubs.length){ alert(`「${a.name}」은(는) ${pubs.join(', ')}에 공개되어 있어 지울 수 없습니다.\n점수 입력 화면에서 반마다 먼저 「공개 취소」를 눌러 주세요.`); return; }
+    if(!confirm(`「${a.name || '이름 없는 평가'}」를 계획에서 뺍니다. 저장하면 이 평가의 점수가 화면에 더는 나오지 않습니다(입력된 점수 자체는 지우지 않습니다). 뺄까요?`)) return;
+    eb.assessments.splice(ai, 1);
+  }
+  else if(act === 'iAdd'){ const a = eb.assessments[ai]; a.items.push({ id: GC.uid('i'), name: (a.items.length + 1) + '번', max: Number((a.items[a.items.length - 1] || {}).max) || 10 }); }
+  else if(act === 'iDel'){
+    const a = eb.assessments[ai]; const it = a.items[ii];
+    const n = Object.values(drafts).reduce((s, d) => s + Object.values(d.scores || {}).filter(se => se[a.id] && GC.num(se[a.id][it.id])).length, 0);
+    if(n && !confirm(`「${it.name}」에 점수가 입력된 학생이 ${n}명 있습니다. 이 문항을 빼면 그 점수는 합계에서 빠집니다. 뺄까요?`)) return;
+    a.items.splice(ii, 1);
+  }
+  setDirty = true;
+  $('tab-body').innerHTML = settingsHtml();
+}
+async function saveBook(){
+  const eb = editBook;
+  for(const [i, a] of eb.assessments.entries()){
+    a.name = String(a.name || '').trim();
+    if(!a.name){ alert(`${i + 1}번째 평가의 이름을 적어 주세요.`); return; }
+    if(!(a.weight >= 0 && a.weight <= 100)){ alert(`「${a.name}」의 반영비율은 0~100 사이여야 합니다.`); return; }
+    if(!a.items.length){ alert(`「${a.name}」에 문항이 하나 이상 있어야 합니다.`); return; }
+    for(const [k, it] of a.items.entries()){
+      it.name = String(it.name || '').trim() || (a.items.length === 1 ? '점수' : (k + 1) + '번');
+      if(!(it.max > 0)){ alert(`「${a.name}」의 「${it.name}」 만점은 0보다 커야 합니다.`); return; }
+    }
+  }
+  const gone = book.assessments.filter(a => !eb.assessments.some(x => x.id === a.id));
+  for(const a of gone){
+    const pubs = pubClassesOf(a.id);
+    if(pubs.length){ alert(`「${a.name}」은(는) ${pubs.join(', ')}에 공개되어 있어 뺄 수 없습니다. 먼저 공개를 취소해 주세요.`); return; }
+  }
+  for(const k of ['A', 'B', 'C', 'D']) if(!GC.num(eb.cutoffs[k])){ alert('성취도 기준을 숫자로 적어 주세요.'); return; }
+  if(!(eb.cutoffs.A > eb.cutoffs.B && eb.cutoffs.B > eb.cutoffs.C && eb.cutoffs.C > eb.cutoffs.D)){ alert('성취도 기준은 A > B > C > D 여야 합니다.'); return; }
+  const ws = GC.weightSum(eb);
+  if(eb.assessments.length && Math.abs(ws - 100) > 1e-6 && !confirm(`반영비율 합이 ${GC.fmt(ws)}% 입니다. 100% 가 아니면 성취도를 내지 않습니다. 그래도 저장할까요?`)) return;
+  try{
+    await setDoc(doc(db, 'gradebooks', bid()), {
+      year: selYear, grade: selGrade, sem: selSem,
+      assessments: eb.assessments.map(a => ({ id: a.id, kind: a.kind, name: a.name, weight: Number(a.weight) || 0,
+        items: a.items.map(it => ({ id: it.id, name: it.name, max: Number(it.max) })) })),
+      cutoffs: { A: Number(eb.cutoffs.A), B: Number(eb.cutoffs.B), C: Number(eb.cutoffs.C), D: Number(eb.cutoffs.D) },
+      round: eb.round === 1 ? 1 : 0, showTotal: !!eb.showTotal,
+      updatedAt: nowIso(), updatedBy: user.email
+    });
+  }catch(e){ alert('저장 실패: ' + e.message); return; }
+  book = normBook(JSON.parse(JSON.stringify(eb))); bookExists = true; setDirty = false;
+  editBook = JSON.parse(JSON.stringify(book));
+  if(!book.assessments.some(a => a.id === selAid)) selAid = book.assessments.length ? book.assessments[0].id : '';
+  const changed = book.assessments.filter(a => Object.keys(drafts).some(cn => pubState(cn, a).state === 'changed')).map(a => a.name);
+  toast('💾 평가 계획을 저장했습니다' + (changed.length ? ` — 「${changed.join('」「')}」는 다시 공개가 필요합니다` : ''), 4200);
+  renderTab();
+}
+
+/* ════════ 입력 이벤트 (모듈 안 함수는 인라인 핸들러에서 안 보이므로 모두 위임으로 받는다) ════════ */
+const view = $('view');
+view.addEventListener('click', async ev => {
+  const t = ev.target.closest('[data-act]'); if(!t || t.disabled) return;
+  const act = t.dataset.act;
+  if(t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type === 'checkbox')) return;   // change 에서 처리
+  if(act === 'stuBook'){ stuSel = t.dataset.b; renderStudent(); return; }
+  if(act === 'retrySave'){ saveErr = ''; await flushNow(); return; }
+  if(act === 'tab'){
+    const nt = t.dataset.t; if(nt === tab) return;
+    if(tab === 'settings' && setDirty && !confirm('저장하지 않은 평가 설정이 있습니다. 버리고 넘어갈까요?')) return;
+    if(tab === 'settings'){ setDirty = false; editBook = null; }
+    tab = nt; if(tab === 'settings') editBook = JSON.parse(JSON.stringify(book));
+    render(); return;
+  }
+  if(act === 'cls'){ await flushNow(); selCls = t.dataset.cn; saveSel(); renderTab(); return; }
+  if(act === 'as'){ await flushNow(); selAid = t.dataset.aid; saveSel(); renderTab(); return; }
+  if(['tmpl', 'addExam', 'addPerf', 'aUp', 'aDown', 'aDel', 'iAdd', 'iDel'].includes(act)){ settingsAct(act, t); return; }
+  if(act === 'saveBook'){ await saveBook(); return; }
+  if(act === 'revertBook'){ if(!confirm('저장한 상태로 되돌릴까요?')) return; editBook = JSON.parse(JSON.stringify(book)); setDirty = false; renderTab(); return; }
+  const a = curA();
+  if(act === 'publish' && a){ if(await publish(selCls, a)) { toast(`📢 ${selCls}반 「${a.name}」을(를) 공개했습니다`); renderTab(); } return; }
+  if(act === 'publishAll' && a){ await publishAll(a); renderTab(); return; }
+  if(act === 'unpublish' && a){ if(await unpublish(selCls, a)) { toast('공개를 취소했습니다 — 학생 화면에서 사라졌습니다'); renderTab(); } return; }
+  if(act === 'openChat' && a){ await flushNow(); openChat(selCls, a); return; }
+  if(act === 'csvSheet' && a){ csvSheet(selCls, a); return; }
+  if(act === 'csvSummary'){ csvSummary(selCls); return; }
+});
+view.addEventListener('change', async ev => {
+  const t = ev.target;
+  if(t.classList.contains('sc')){ commitCell(t); return; }
+  const act = t.dataset.act;
+  if(act === 'abs'){ const a = curA(); if(!a) return; setCell(selCls, t.dataset.e, a.id, '_abs', t.checked ? true : null); refreshRow(t.dataset.e); refreshFoot(); return; }
+  if(act === 'selYear' || act === 'selGrade' || act === 'selSem'){
+    if(tab === 'settings' && setDirty && !confirm('저장하지 않은 평가 설정이 있습니다. 버리고 넘어갈까요?')){ render(); return; }
+    await flushNow();   // 지금 학기 문서에 쓸 점수를 먼저 저장
+    const v = Number(t.value);
+    if(act === 'selYear'){ selYear = v; const gs = gradeOptions(); if(!gs.includes(selGrade)) selGrade = gs[0]; }
+    else if(act === 'selGrade') selGrade = v;
+    else selSem = v;
+    await loadBook(); return;
+  }
+  if(t.dataset.f) onSettingInput(t);
+});
+view.addEventListener('input', ev => {
+  const t = ev.target;
+  if(t.classList.contains('sc')){ liveCheck(t); return; }
+  if(t.dataset.f && t.tagName !== 'SELECT' && t.type !== 'checkbox') onSettingInput(t);
+});
+view.addEventListener('keydown', ev => {
+  const t = ev.target; if(!t.classList || !t.classList.contains('sc')) return;
+  let dr = 0;
+  if(ev.key === 'Enter') dr = ev.shiftKey ? -1 : 1;
+  else if(ev.key === 'ArrowDown') dr = 1;
+  else if(ev.key === 'ArrowUp') dr = -1;
+  else return;
+  ev.preventDefault();
+  const n = view.querySelector(`input.sc[data-r="${Number(t.dataset.r) + dr}"][data-c="${t.dataset.c}"]`);
+  if(n){ n.focus(); n.select(); } else t.blur();
+});
+view.addEventListener('paste', ev => {
+  const t = ev.target; if(!t.classList || !t.classList.contains('sc')) return;
+  const text = (ev.clipboardData || window.clipboardData).getData('text');
+  if(!/[\t\n]/.test(String(text).replace(/[\r\n]+$/, ''))) return;   // 한 칸이면 보통 붙여넣기
+  ev.preventDefault();
+  pasteGrid(t, GC.parsePaste(text));
+});
+function itemOf(a, iid){ return (a.items || []).find(x => x.id === iid); }
+function liveCheck(t){
+  const a = curA(); if(!a) return;
+  const it = itemOf(a, t.dataset.i);
+  const p = GC.parseCell(t.value, it && it.max);
+  t.classList.toggle('bad', p.kind === 'bad');
+  t.title = p.kind === 'bad' ? p.msg : '';
+}
+function commitCell(t){
+  const a = curA(); if(!a) return;
+  const e = t.dataset.e, it = itemOf(a, t.dataset.i); if(!it) return;
+  const key = [selCls, a.id, e, it.id].join('|');
+  const p = GC.parseCell(t.value, it.max);
+  if(p.kind === 'bad'){ bad.set(key, t.value); t.classList.add('bad'); toast(`${GC.sid(e)} ${names[e] || ''} · ${it.name}: ${p.msg} (저장하지 않았습니다)`); refreshFoot(); return; }
+  bad.delete(key); t.classList.remove('bad'); t.title = '';
+  if(p.kind === 'abs'){
+    setCell(selCls, e, a.id, '_abs', true);
+    t.value = GC.fmt(recFor(e, a.id, selCls)[it.id]);
+    const cb = view.querySelector(`input[data-act="abs"][data-e="${CSS.escape(e)}"]`); if(cb) cb.checked = true;
+  } else {
+    const cur = recFor(e, a.id, selCls)[it.id];
+    const nv = p.kind === 'num' ? p.value : null;
+    if(!(cur === nv || (cur == null && nv == null))) setCell(selCls, e, a.id, it.id, nv);
+    t.value = GC.fmt(nv);
+  }
+  refreshRow(e); refreshFoot();
+}
+function pasteGrid(t, grid){
+  const a = curA(); if(!a || !grid.length) return;
+  const emails = classEmails(selCls), items = a.items || [];
+  const r0 = Number(t.dataset.r), c0 = Number(t.dataset.c);
+  let ok = 0, badN = 0, absN = 0, cleared = 0, overRows = 0, overCols = 0;
+  grid.forEach((row, dr) => {
+    const e = emails[r0 + dr];
+    if(!e){ overRows++; return; }
+    row.forEach((cell, dc) => {
+      const it = items[c0 + dc];
+      if(!it){ if(cell !== '') overCols++; return; }
+      const key = [selCls, a.id, e, it.id].join('|');
+      const p = GC.parseCell(cell, it.max);
+      if(p.kind === 'abs'){ bad.delete(key); if(!recFor(e, a.id, selCls)._abs) setCell(selCls, e, a.id, '_abs', true); absN++; }
+      else if(p.kind === 'empty'){ bad.delete(key); if(GC.num(recFor(e, a.id, selCls)[it.id])){ setCell(selCls, e, a.id, it.id, null); cleared++; } }
+      else if(p.kind === 'num'){ bad.delete(key); if(recFor(e, a.id, selCls)[it.id] !== p.value) setCell(selCls, e, a.id, it.id, p.value); ok++; }
+      else { bad.set(key, cell); badN++; }
+    });
+  });
+  renderSheet();
+  const f = view.querySelector(`input.sc[data-r="${r0}"][data-c="${c0}"]`); if(f) f.focus();
+  const msg = [`붙여넣기: ${ok}칸 입력`];
+  if(absN) msg.push(`결시 ${absN}명`);
+  if(cleared) msg.push(`빈칸 ${cleared}칸 지움`);
+  if(badN) msg.push(`⚠️ ${badN}칸 오류(빨간 칸, 저장 안 됨)`);
+  if(overRows) msg.push(`학생 수보다 ${overRows}줄 많아 버림`);
+  if(overCols) msg.push(`문항 수보다 넘친 칸 ${overCols}개 버림`);
+  toast(msg.join(' · '), 5000);
+}
+
+/* ════════ 공개 ════════ */
+function snapOf(a, rec, st, avgs, cn, order, at){
+  return {
+    name: a.name, kind: a.kind, order, cls: String(cn),
+    items: (a.items || []).map(it => ({ id: it.id, name: it.name, max: Number(it.max) || 0, score: GC.num(rec[it.id]) ? rec[it.id] : null })),
+    total: st.complete ? st.total : null, max: st.max, complete: st.complete, absent: st.absent,
+    classAvg: avgs.classAvg, gradeAvg: avgs.gradeAvg, pubAt: at
+  };
+}
+async function publish(cn, a, opts){
+  opts = opts || {};
+  await flushNow();
+  if(pend.size || saveErr){ alert('저장되지 않은 점수가 있어 공개할 수 없습니다. 「다시 시도」로 저장부터 해 주세요.'); return false; }
+  const badHere = [...bad.keys()].filter(k => k.startsWith(cn + '|' + a.id + '|')).length;
+  const emails = classEmails(cn);
+  const rows = emails.map(e => { const rec = recFor(e, a.id, cn); return { e, rec, st: GC.rowState(a, rec) }; });
+  const pubRows = rows.filter(r => r.st.publishable);
+  const partial = rows.filter(r => !r.st.publishable && !r.st.empty);
+  const empty = rows.filter(r => r.st.empty);
+  if(!pubRows.length){ if(!opts.silent) alert(`${cn}반 「${a.name}」에 공개할 점수가 없습니다 — 점수를 먼저 입력해 주세요.`); return false; }
+  if(!opts.silent){
+    const lines = [`${cn}반 「${a.name}」 점수를 학생 ${pubRows.length}명에게 공개합니다.`];
+    if(partial.length) lines.push(`· 일부 문항만 입력된 ${partial.length}명(${partial.slice(0, 5).map(r => GC.sid(r.e)).join(', ')}${partial.length > 5 ? ' …' : ''})은 공개하지 않습니다.`);
+    if(empty.length) lines.push(`· 점수가 없는 ${empty.length}명은 공개하지 않습니다.`);
+    if(badHere) lines.push(`· 빨간 칸(잘못 입력, 저장 안 됨) ${badHere}개가 있습니다.`);
+    lines.push('', '공개하면 학생 화면에 바로 보입니다. 공개할까요?');
+    if(!confirm(lines.join('\n'))) return false;
+  }
+  const ca = classAvgOf(cn, a), ga = gradeAvgOf(a);
+  const avgs = { classAvg: GC.shownAvg(ca), classN: ca.n, gradeAvg: GC.shownAvg(ga), gradeN: ga.n };
+  const at = nowIso(), b = bid(), order = book.assessments.findIndex(x => x.id === a.id);
+  const prev = (drafts[cn] && drafts[cn].pub && drafts[cn].pub[a.id] && drafts[cn].pub[a.id].emails) || [];
+  const pubSet = new Set(pubRows.map(r => r.e));
+  const batch = writeBatch(db);
+  pubRows.forEach(r => {
+    batch.set(doc(db, 'grades', r.e), {
+      email: r.e, updatedAt: at,
+      books: { [b]: { year: selYear, grade: selGrade, sem: selSem, assess: { [a.id]: snapOf(a, r.rec, r.st, avgs, cn, order, at) } } }
+    }, { merge: true });
+  });
+  prev.filter(e => !pubSet.has(e)).forEach(e =>
+    batch.set(doc(db, 'grades', e), { books: { [b]: { assess: { [a.id]: deleteField() } } } }, { merge: true }));
+  const sig = GC.classSig(a, emails, e => recFor(e, a.id, cn));
+  const pubInfo = { at, by: user.email, sig, emails: [...pubSet], ...avgs };
+  batch.set(doc(db, 'grade_drafts', draftId(cn)), { ...baseFields(cn), pub: { [a.id]: pubInfo }, updatedAt: at, updatedBy: user.email }, { merge: true });
+  try{ await batch.commit(); }
+  catch(e){ alert('공개 실패: ' + e.message + (/permission/i.test(e.message) ? '\n\nFirestore 규칙(grades 블록)이 게시됐는지 확인해 주세요.' : '')); return false; }
+  ensureDraft(cn).pub[a.id] = pubInfo;
+  return true;
+}
+async function publishAll(a){
+  const targets = myClasses().filter(x => {
+    const ps = pubState(x.cn, a);
+    return ps.state !== 'ok' && classEmails(x.cn).some(e => GC.rowState(a, recFor(e, a.id, x.cn)).publishable);
+  });
+  if(!targets.length){ alert(`「${a.name}」 — 새로 공개할 반이 없습니다(모두 공개됐거나 입력된 점수가 없습니다).`); return; }
+  const partial = targets.reduce((s, x) => s + classEmails(x.cn).filter(e => { const st = GC.rowState(a, recFor(e, a.id, x.cn)); return !st.publishable && !st.empty; }).length, 0);
+  if(!confirm(`「${a.name}」을(를) ${targets.map(x => x.cn + '반').join(', ')}에 공개합니다.` + (partial ? `\n· 일부 문항만 입력된 ${partial}명은 공개하지 않습니다.` : '') + '\n\n공개할까요?')) return;
+  let n = 0;
+  for(const x of targets){ if(await publish(x.cn, a, { silent: true })) n++; else break; }
+  toast(`📢 ${n}개 반에 공개했습니다`);
+}
+async function unpublish(cn, a){
+  const p = drafts[cn] && drafts[cn].pub && drafts[cn].pub[a.id]; if(!p) return false;
+  if(!confirm(`${cn}반 「${a.name}」 공개를 취소합니다. 학생 화면에서 이 평가가 사라집니다(입력한 점수는 그대로). 취소할까요?`)) return false;
+  const b = bid(), batch = writeBatch(db);
+  (p.emails || []).forEach(e => batch.set(doc(db, 'grades', e), { books: { [b]: { assess: { [a.id]: deleteField() } } } }, { merge: true }));
+  batch.set(doc(db, 'grade_drafts', draftId(cn)), { pub: { [a.id]: deleteField() }, updatedAt: nowIso(), updatedBy: user.email }, { merge: true });
+  try{ await batch.commit(); }catch(e){ alert('공개 취소 실패: ' + e.message); return false; }
+  delete drafts[cn].pub[a.id];
+  return true;
+}
+
+/* ════════ CSV ════════ */
+function download(name, text){
+  const blob = new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' });
+  const el = document.createElement('a'); el.href = URL.createObjectURL(blob); el.download = name;
+  document.body.appendChild(el); el.click();
+  setTimeout(() => { URL.revokeObjectURL(el.href); el.remove(); }, 800);
+}
+function csvSheet(cn, a){
+  const items = a.items || [];
+  const rows = [['학번', '이름', ...items.map(it => `${it.name}(${GC.fmt(it.max)})`), `${items.length > 1 ? '합계' : '점수'}(${GC.fmt(GC.itemsMax(a))})`, '결시']];
+  classEmails(cn).forEach(e => {
+    const rec = recFor(e, a.id, cn), st = GC.rowState(a, rec);
+    rows.push([GC.sid(e), names[e] || '', ...items.map(it => GC.fmt(rec[it.id])), st.complete ? GC.fmt(st.total) : '', st.absent ? '결시' : '']);
+  });
+  download(`성적_${bid()}_${cn}반_${a.name}.csv`, GC.csv(rows));
+}
+function csvSummary(cn){
+  const A = book.assessments;
+  const rows = [['학번', '이름', ...A.map(a => `${a.name}(${GC.fmt(GC.itemsMax(a))}점·${GC.fmt(a.weight)}%)`), '환산 총점', '성취도']];
+  summaryRows(cn).forEach(r => rows.push([GC.sid(r.e), names[r.e] || '', ...r.cells.map(c => c.text), r.w.done ? GC.fmt(r.rounded, book.round) : (r.w.used > 0 ? GC.fmt(r.w.score, 2) + `(반영 ${GC.fmt(r.w.used)}%)` : ''), r.ach]));
+  download(`성적_${bid()}_${cn}반_종합.csv`, GC.csv(rows));
+}
+
+/* ════════ 💬 구글 챗 ════════ */
+async function gasPost(body){
+  let url = '', token = 'snug-error-report';
+  try{ const s = await getDoc(doc(db, 'config', 'errorReports')); if(s.exists()){ url = s.data().webAppUrl || ''; token = s.data().token || token; } }catch(e){}
+  if(!url) throw new Error('발송 서버 주소가 없습니다 — report 화면 [⚙️ 신고 서버 설정]에서 Apps Script 웹앱 주소를 등록해 주세요.');
+  const idToken = await auth.currentUser.getIdToken();   // Apps Script 가 이 토큰으로 교사인지 확인한다
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token, idToken, ...body }) });
+  const out = await res.json();
+  if(!out || !out.ok) throw new Error((out && out.error) || '서버 응답 오류');
+  return out;
+}
+function openChat(cn, a){
+  const ps = pubState(cn, a);
+  if(ps.state !== 'ok'){ alert('공개된 점수만 보낼 수 있습니다. 먼저 「📢 공개」를 눌러 주세요.'); return; }
+  const rows = [];
+  classEmails(cn).forEach(e => {
+    const rec = recFor(e, a.id, cn), st = GC.rowState(a, rec);
+    if(!st.complete) return;   // 점수가 없는 결시생에게는 보내지 않는다
+    const sent = drafts[cn].sent && drafts[cn].sent[a.id] && drafts[cn].sent[a.id][e];
+    const sig = GC.studentSig(a, rec);
+    const text = GC.chatText({ name: names[e] || '', email: e, year: selYear, sem: selSem, a, rec,
+      classAvg: ps.p.classAvg, gradeAvg: ps.p.gradeAvg, url: SITE_URL });
+    rows.push({ e, name: names[e] || '', total: st.total, text, sig, sent, checked: !(sent && sent.sig === sig) });
+  });
+  if(!rows.length){ alert('보낼 학생이 없습니다(점수가 다 입력된 학생만 보낼 수 있습니다).'); return; }
+  chat = { cn, a, rows, cur: 0, busy: false };
+  renderChat();
+  $('modal').classList.add('on');
+}
+function renderChat(){
+  const c = chat; if(!c) return;
+  const n = c.rows.filter(r => r.checked).length;
+  const allOn = c.rows.every(r => r.checked);
+  $('modal').innerHTML = `<div class="m-card">
+    <div class="m-head">💬 ${esc(c.cn)}반 「${esc(c.a.name)}」 — 구글 챗 보내기<span class="sp"></span><button class="btn sm" data-m="close" ${c.busy ? 'disabled' : ''}>✕</button></div>
+    <div class="m-sub">학생마다 <b>자기 점수만</b> 1:1 채팅으로 갑니다. 보내는 계정은 발송 서버(Apps Script)를 배포한 계정입니다. 이미 보낸 학생(✓)은 처음에 빠져 있습니다 — 점수가 바뀐 학생(↻)은 다시 선택됩니다.</div>
+    <div class="m-body">
+      <div class="m-list">
+        <label class="m-row" style="font-weight:800"><input type="checkbox" data-m="all" ${allOn ? 'checked' : ''}> 전체 (${c.rows.length}명)</label>
+        ${c.rows.map((r, i) => {
+          const st = r.sent ? (r.sent.sig === r.sig ? `<span class="st" style="color:var(--green)">✓ ${esc(fmtDate(r.sent.at))}</span>` : '<span class="st" style="color:var(--amber)">↻ 점수 바뀜</span>') : '<span class="st mini">안 보냄</span>';
+          return `<div class="m-row ${i === c.cur ? 'cur' : ''}" data-m="pick" data-i="${i}"><input type="checkbox" data-m="chk" data-i="${i}" ${r.checked ? 'checked' : ''}>
+            <span class="mini">${esc(GC.sid(r.e))}</span> ${esc(r.name)} <b>${esc(GC.fmt(r.total))}</b>${st}</div>`;
+        }).join('')}
+      </div>
+      <pre class="m-prev">${esc(c.rows[c.cur] ? c.rows[c.cur].text : '')}</pre>
+    </div>
+    <div class="m-foot"><span id="m-st"></span>
+      <button class="btn sm" data-m="check" ${c.busy ? 'disabled' : ''} title="실제로 보내지 않고 발송 서버 연결과 교사 확인만 시험합니다">🔌 서버 확인</button>
+      <button class="btn" data-m="self" ${c.busy ? 'disabled' : ''} title="오른쪽에 보이는 글을 내 계정으로 보냅니다">🧪 나에게 미리 보내기</button>
+      <button class="btn primary" data-m="send" ${c.busy || !n ? 'disabled' : ''}>💬 ${n}명에게 보내기</button>
+    </div>
+  </div>`;
+}
+function setMst(html){ const el = $('m-st'); if(el) el.innerHTML = html; }
+$('modal').addEventListener('click', async ev => {
+  const c = chat; if(!c) return;
+  if(ev.target === $('modal') && !c.busy){ closeChat(); return; }
+  const t = ev.target.closest('[data-m]'); if(!t || t.disabled) return;
+  const m = t.dataset.m;
+  if(m === 'close'){ closeChat(); return; }
+  if(m === 'chk'){ c.rows[Number(t.dataset.i)].checked = t.checked; c.cur = Number(t.dataset.i); renderChat(); return; }
+  if(m === 'all'){ const on = t.checked; c.rows.forEach(r => r.checked = on); renderChat(); return; }
+  if(m === 'pick'){ c.cur = Number(t.dataset.i); renderChat(); return; }
+  if(m === 'check'){
+    setMst('확인 중…');
+    try{
+      const out = await gasPost({ action: 'chat', dryRun: true, messages: [{ email: user.email, text: '연결 확인' }] });
+      setMst(out.by ? `✅ 발송 서버 정상 · 교사 확인됨 (${esc(out.by)})` : '✅ 발송 서버 정상 <span class="mini">(서버가 아직 교사 확인을 하지 않는 옛 버전입니다)</span>');
+    }catch(e){ setMst(`<span style="color:var(--red)">⚠️ ${esc(e.message)}</span>`); }
+    return;
+  }
+  if(m === 'self'){
+    const r = c.rows[c.cur]; if(!r) return;
+    setMst('보내는 중…');
+    try{
+      const out = await gasPost({ action: 'chat', subject: '수학 성적 안내(미리 보기)', messages: [{ email: user.email, text: '[미리 보기 — 학생에게는 가지 않았습니다]\n\n' + r.text }] });
+      const f = (out.failed || [])[0];
+      setMst(f ? `<span style="color:var(--red)">⚠️ 실패: ${esc(f.error)}</span>` : '✅ 내 구글 챗으로 보냈습니다 — 채팅에서 모양을 확인해 보세요.');
+    }catch(e){ setMst(`<span style="color:var(--red)">⚠️ ${esc(e.message)}</span>`); }
+    return;
+  }
+  if(m === 'send'){ await sendChecked(); return; }
+});
+function closeChat(){ $('modal').classList.remove('on'); $('modal').innerHTML = ''; chat = null; if(tab === 'input') renderSheet(); }
+async function sendChecked(){
+  const c = chat; const list = c.rows.filter(r => r.checked);
+  if(!list.length) return;
+  if(!confirm(`${c.cn}반 학생 ${list.length}명에게 「${c.a.name}」 점수를 구글 챗으로 보냅니다.\n\n보낼까요?`)) return;
+  c.busy = true; renderChat();
+  let okN = 0; const fails = []; let stopErr = '';
+  for(let i = 0; i < list.length; i += CHAT_CHUNK){
+    const chunk = list.slice(i, i + CHAT_CHUNK);
+    setMst(`보내는 중… ${i}/${list.length}명`);
+    try{
+      const out = await gasPost({ action: 'chat', subject: '수학 성적 안내', messages: chunk.map(r => ({ email: r.e, text: r.text })) });
+      const failed = new Set((out.failed || []).map(f => String(f.email).toLowerCase()));
+      (out.failed || []).forEach(f => fails.push(f));
+      const okRows = chunk.filter(r => !failed.has(r.e));
+      okN += okRows.length;
+      if(okRows.length){
+        const at = nowIso(), mark = {};
+        okRows.forEach(r => { mark[r.e] = { at, sig: r.sig }; r.sent = mark[r.e]; r.checked = false; });
+        const d = ensureDraft(c.cn); d.sent[c.a.id] = Object.assign({}, d.sent[c.a.id] || {}, mark);
+        try{ await setDoc(doc(db, 'grade_drafts', draftId(c.cn)), { ...baseFields(c.cn), sent: { [c.a.id]: mark } }, { merge: true }); }
+        catch(e){ console.warn('[발송 표시 저장 실패]', e.message); }
+      }
+    }catch(e){ stopErr = e.message; break; }
+  }
+  c.busy = false; renderChat();
+  const reasons = [...new Set(fails.map(f => String(f.error || '').replace(/\s+/g, ' ').slice(0, 160)))];
+  setMst(`성공 ${okN}명${fails.length ? ` · <span style="color:var(--red)">실패 ${fails.length}명</span>` : ''}${stopErr ? ` · <span style="color:var(--red)">중단: ${esc(stopErr)}</span>` : ''}`);
+  alert(`💬 발송 결과\n\n성공 ${okN}명 / 실패 ${fails.length}명` + (stopErr ? `\n\n중단됨: ${stopErr}` : '')
+    + (reasons.length ? `\n\n실패 사유\n${reasons.slice(0, 3).map(r => '· ' + r).join('\n')}` : ''));
+}
+</script>
+</body>
+</html>

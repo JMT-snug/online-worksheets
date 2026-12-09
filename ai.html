@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="4.0">
+<meta name="app-version" content="4.1">
 <script src="site-nav.js?v=1.0"></script>
 <script src="access.js?v=1.0"></script>
 <title>AI 분석실 · 수학 학습지+</title>
@@ -162,6 +162,7 @@ tr.in-grp td:nth-child(2){padding-left:34px}
      ③ 👤 학생 성취 분석 — 여러 학생을 체크해 한꺼번에: 학습 상태·오답 유형 분포·시간에 따른 변화(학급 평균 대비).
                         (v3.9, 2026-12-04) 📝 세특 참고 초안 — 켜고 분석하면 2026 기재요령(중학교)에 맞춘 과목별 세특 초안을 함께 받는다.
                         교사가 고쳐 쓰는 칸·NEIS 바이트 계산·기재요령 점검 경고·CSV 내보내기. AI 글을 그대로 입력하지 않도록(기재요령 p.19 4-다) 늘 안내한다.
+                        (v4.1, 2026-12-10) 분량을 글자 수 대신 나이스 Byte 로 센다(교사 요청) — 분량 고르기·편집칸 표시·한도 경고·CSV·AI 분량 지시가 모두 Byte.
      ④ 🔁 복습 출제 (v3.0, 2026-10-16) — 학생 index 가 🔁 단원 복습 문항을 고를 때 쓰는 가중치와 학급 문항 통계(config/reviewPick).
                         AI 를 부르지 않는다. 통계는 마스터 교사가 이 화면을 열 때 전 학생 기록으로 다시 세어, 바뀌었으면 저장한다(ai-lab.js rpClassStats).
    예전에 edit(🕳 예상 오답)과 teacher(📊 빈출 오답 분석 · 🤖 AI 학습 분석)에 흩어져 있던 것을 옮겨 왔다(edit v5.0 · teacher v6.0).
@@ -201,20 +202,24 @@ let savedStu={}, savedStuLoaded=false;         // savedStu[email][key] = teacher
 let TAB='ws', running=false, stopReq=false;
 const selWs=new Set(), selStu=new Set();
 const F={ grade:'', unit:'', onlyRec:true, cls:'', q:'', scope:'all', scopeUnit:'' };
-/* 📝 세특 참고 초안 설정 (v3.9) — 이 컴퓨터에만 기억한다(localStorage). 관찰 메모는 학생별로 Firestore teacher_ai 문서에(학생은 못 읽음) */
-const SETUK=(()=>{ try{ const o=JSON.parse(localStorage.getItem('aiSetuk')||'{}'); return { on:o.on===true, chars:[200,300,400,500].includes(+o.chars)?+o.chars:300 }; }catch(e){ return { on:false, chars:300 }; } })();
-const saveSetukPref=()=>{ try{ localStorage.setItem('aiSetuk', JSON.stringify(SETUK)); }catch(e){} };
-let setukOldServerWarned=false;
 /* SETUK-LIB-START — 화면·Firebase 없이 도는 순수 함수 (점검/검증_세특초안.js)
-   근거: 2026 학교생활기록부 기재요령(중학교) — 문서/세특_기재요령_요약.md
-   · 나이스 입력 단위는 Byte: 한글 1자 3Byte, 영문·숫자 1자 1Byte, 엔터 1Byte. 과목별 세특은 500자(한글 기준) = 1,500Byte */
-const SETUK_MAX_BYTES=1500, SETUK_MAX_CHARS=500;
+   근거: 2026 학교생활기록부 기재요령(중학교) p.162 — 문서/세특_기재요령_요약.md
+   · 나이스 입력 단위는 Byte: 한글 1자 3Byte, 영문·숫자 1자 1Byte, 엔터(Enter) 1Byte. 과목별 세특 한도 1,500Byte(한글만 쓰면 500자)
+   · v4.1(2026-12-10, 교사 요청 「글자수 → byte, 한글 3바이트, 띄어쓰기·영어 1바이트」) — 분량은 화면·CSV·AI 지시 모두 이 Byte 로 센다.
+     기재요령·교사가 따로 말하지 않은 글자: 숫자·키보드 문장부호(. , ( ) % ? 등 ASCII)는 1Byte, CRLF 는 엔터 한 번(1Byte),
+     한글이 아닌 그 밖의 글자(·, ①, π, … 등)는 한글처럼 3Byte(이모지처럼 4Byte 인 글자는 4) — 나이스보다 적게 세어 한도를 넘기는 일이 없도록 넉넉히 센다 */
+const SETUK_MAX_BYTES=1500;
+const SETUK_BYTE_OPTS=[600,900,1200,1500];   // 분량 고르기 — 예전 글자 수 200·300·400·500 의 ×3
 function setukBytes(t){
   let n=0;
-  for(const ch of String(t??'').replace(/\r\n/g,'\n')) n+=ch.codePointAt(0)<128?1:3;
+  for(const ch of String(t??'').replace(/\r\n?/g,'\n')){ const c=ch.codePointAt(0); n+=c<128?1:c>0xFFFF?4:3; }
   return n;
 }
-function setukChars(t){ return [...String(t??'').replace(/\r\n/g,'\n')].length; }
+/** 이 컴퓨터에 기억한 분량 → Byte. v4.0 까지 저장한 글자 수(chars)는 ×3 으로 옮기고, 없거나 목록에 없는 값이면 900 */
+function setukPrefBytes(o){
+  const b=+o?.bytes, c=+o?.chars*3;
+  return SETUK_BYTE_OPTS.includes(b)?b:SETUK_BYTE_OPTS.includes(c)?c:900;
+}
 const SETUK_BANNED=[
   [/대회|경시|올림피아드|수상|입상|상장|표창/, '대회·수상 (세특 입력 금지, p.104)'],
   [/자격증|인증시험|공인|토익|토플|텝스|TOEIC|TOEFL|TEPS|HSK|JLPT|급수/i, '인증·어학시험·자격증 (기재 금지, p.18)'],
@@ -230,8 +235,8 @@ const SETUK_BANNED=[
 function setukLint(t, name){
   const text=String(t??'').replace(/\r\n/g,'\n'), out=[];
   if(!text.trim()) return out;
-  const chars=setukChars(text), bytes=setukBytes(text);
-  if(bytes>SETUK_MAX_BYTES) out.push(`나이스 한도 초과 — ${bytes.toLocaleString()}Byte (한도 1,500Byte = 한글 500자)`);
+  const bytes=setukBytes(text);
+  if(bytes>SETUK_MAX_BYTES) out.push(`나이스 한도 초과 — ${bytes.toLocaleString()}Byte (한도 ${SETUK_MAX_BYTES.toLocaleString()}Byte, ${(bytes-SETUK_MAX_BYTES).toLocaleString()}Byte 줄여야 함)`);
   const nm=String(name||'').trim();
   if(nm && (text.includes(nm) || (nm.length>=3 && /^[가-힣]+$/.test(nm) && text.includes(nm.slice(1))))) out.push('학생 이름이 들어 있음 — 세특 본문에는 이름을 쓰지 않음');
   SETUK_BANNED.forEach(([re,msg])=>{ const m=text.match(re); if(m) out.push(`「${m[0]}」 — ${msg}`); });
@@ -251,6 +256,10 @@ function setukLint(t, name){
 /** CSV 한 칸 — 쉼표·따옴표·줄바꿈이 있으면 따옴표로 감싼다 */
 function setukCsvCell(v){ const t=String(v??''); return /[",\n\r]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t; }
 /* SETUK-LIB-END */
+/* 📝 세특 참고 초안 설정 (v3.9 · v4.1 분량은 Byte) — 이 컴퓨터에만 기억한다(localStorage). 관찰 메모는 학생별로 Firestore teacher_ai 문서에(학생은 못 읽음) */
+const SETUK=(()=>{ try{ const o=JSON.parse(localStorage.getItem('aiSetuk')||'{}'); return { on:o.on===true, bytes:setukPrefBytes(o) }; }catch(e){ return { on:false, bytes:900 }; } })();
+const saveSetukPref=()=>{ try{ localStorage.setItem('aiSetuk', JSON.stringify(SETUK)); }catch(e){} };
+let setukOldServerWarned=false;
 const OPT={ pred:'missing', freq:'fresh' };
 let classifyResult=null;   // { mode:'review' 이면 🔎 검토 결과, 아니면 🤖 재분류(기타·미분류) 결과 }
 let RP=null;               // config/reviewPick — { weights, weightsAt, weightsBy, stats, statsAt, statsBy, statsStudents } (🔁 복습 출제, v3.0)
@@ -875,8 +884,8 @@ async function renderStu(){
       </div>
       <div class="row small" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line,#e8e4d9)">
         <label style="display:inline-flex;align-items:center;gap:5px;font-weight:600"><input type="checkbox" ${SETUK.on?'checked':''} onchange="setSetuk('on',this.checked)"> 📝 세특 참고 초안도 쓰기</label>
-        <select onchange="setSetuk('chars',this.value)" ${SETUK.on?'':'disabled'}>${[200,300,400,500].map(n=>`<option value="${n}" ${SETUK.chars===n?'selected':''}>${n}자 안팎</option>`).join('')}</select>
-        <span class="muted">2026 기재요령(중학교) 과목별 세특 기준 · 한도 500자(1,500Byte) — 선생님 관찰 내용을 더할 자리를 남기려면 짧게</span>
+        <select onchange="setSetuk('bytes',this.value)" ${SETUK.on?'':'disabled'} title="나이스 Byte — 한글 1자 3Byte, 띄어쓰기·영문·숫자·문장부호·엔터 1Byte">${SETUK_BYTE_OPTS.map(n=>`<option value="${n}" ${SETUK.bytes===n?'selected':''}>${n.toLocaleString()}Byte ${n===SETUK_MAX_BYTES?'(한도까지)':'안팎'}</option>`).join('')}</select>
+        <span class="muted">2026 기재요령(중학교) 과목별 세특 한도 1,500Byte · 나이스 기준 한글 3Byte, 띄어쓰기·영문·숫자 1Byte — 선생님 관찰 내용을 더할 자리를 남기려면 짧게</span>
         <button class="btn" style="margin-left:auto" onclick="exportSetukCsv()" title="선택한 학생(없으면 목록 전체)의 세특 초안 — 선생님이 고친 글이 있으면 그것">📥 세특 초안 CSV</button>
       </div>
     </div></div>
@@ -903,7 +912,7 @@ async function renderStu(){
   markIndeterminate();
 }
 const fmtDiff=d=>`<span style="color:${d>=0?'var(--green)':'var(--red)'};font-weight:700">${d>0?'+':''}${d}</span>`;
-window.setSetuk=(k,v)=>{ if(k==='on') SETUK.on=!!v; else SETUK.chars=+v||300; saveSetukPref(); render(); };
+window.setSetuk=(k,v)=>{ if(k==='on') SETUK.on=!!v; else SETUK.bytes=setukPrefBytes({ bytes:v }); saveSetukPref(); render(); };
 window.setScope=v=>{ if(v==='all'){ F.scope='all'; F.scopeUnit=''; } else { F.scope='unit'; F.scopeUnit=v.slice(5); } render(); };
 window.toggleStu=(u,on)=>{ if(on) selStu.add(u); else selStu.delete(u); render(); };
 window.pickStu=mode=>{
@@ -933,7 +942,8 @@ async function runStudent(uid, noteOverride){
     studentEmail:uid, className:stuClassOf(uid).label, by:tUser.email, useCount:prevCount+1, stats:{ n:sm.n, avgFirst:sm.avgFirst, avgDiff:sm.avgDiff },
     catStats:{ wrongTotal:cs.wrongTotal, matched:cs.matched, cats:cs.cats.map(c=>({ name:c.name, count:c.count, subs:c.subs.map(s=>({name:s.name,count:s.count})) })) },
     timeline:{ rows:tl.rows.map(r=>({ date:r.date, title:r.title, firstTryRate:r.firstTryRate, classAvg:r.classAvg, correctRate:r.correctRate })), periods:tl.periods },
-    ...(SETUK.on?{ setuk:{ on:true, targetChars:SETUK.chars, note:noteOverride!=null?noteOverride:(savedStu[uid]?.[key]?.setukNote||'') } }:{}) });
+    // 세특 분량은 나이스 Byte(v4.1). targetChars 는 Byte 를 모르는 옛 Apps Script(2026-12-04 판)용 — 새 판은 targetBytes 를 쓴다
+    ...(SETUK.on?{ setuk:{ on:true, targetBytes:SETUK.bytes, targetChars:Math.round(SETUK.bytes/3), note:noteOverride!=null?noteOverride:(savedStu[uid]?.[key]?.setukNote||'') } }:{}) });
   const prev=savedStu[uid]?.[key];
   if(SETUK.on && !out.analysis?.setuk && !setukOldServerWarned){ setukOldServerWarned=true;
     progLog('⚠️ 세특 초안이 오지 않았습니다 — Apps Script(AI 기능)를 새 버전으로 배포해야 합니다. 나머지 분석은 그대로 저장합니다.'); }
@@ -1010,8 +1020,11 @@ function setukCardHtml(uid, rec){
 }
 window.setukLive=uid=>{
   const ta=$('sd-setuk'); if(!ta) return;
-  const t=ta.value, b=setukBytes(t), c=setukChars(t);
-  const cnt=$('sd-setuk-cnt'); cnt.textContent=`${c}자 · 나이스 ${b.toLocaleString()} / 1,500Byte`; cnt.className='setuk-cnt'+(b>SETUK_MAX_BYTES?' over':'');
+  const t=ta.value, b=setukBytes(t);
+  const cnt=$('sd-setuk-cnt');
+  cnt.textContent=`나이스 ${b.toLocaleString()} / ${SETUK_MAX_BYTES.toLocaleString()}Byte`+(b>SETUK_MAX_BYTES?` — ${(b-SETUK_MAX_BYTES).toLocaleString()}Byte 넘음`:'');
+  cnt.title='나이스 Byte — 한글 1자 3Byte, 띄어쓰기·영문·숫자·문장부호·엔터 1Byte (2026 기재요령 p.162)';
+  cnt.className='setuk-cnt'+(b>SETUK_MAX_BYTES?' over':'');
   const lint=setukLint(t, stuName(uid));
   $('sd-setuk-lint').innerHTML=lint.length?lint.map(x=>`<li>${esc(x)}</li>`).join(''):'<li style="list-style:none;margin-left:-18px;color:var(--green)">✓ 자동 점검에서 걸린 것 없음 — 그래도 내용이 사실인지는 선생님이 확인해 주세요</li>';
 };
@@ -1046,10 +1059,10 @@ window.exportSetukCsv=()=>{
   const all=stuRowsData(), sel=all.filter(r=>selStu.has(r.uid));
   const rows=(sel.length?sel:all).map(r=>({ r, rec:savedStu[r.uid]?.[key] })).filter(x=>x.rec && (x.rec.setukEdit||x.rec.analysis?.setuk));
   if(!rows.length){ alert('내보낼 세특 초안이 없습니다 — 「📝 세특 참고 초안도 쓰기」를 켜고 먼저 분석해 주세요.'); return; }
-  const head=['학급','이름','이메일','세특','상태','글자 수','나이스 Byte','기재요령 확인할 것','분석일','고친 날'];
+  const head=['학급','이름','이메일','세특','상태','나이스 Byte','기재요령 확인할 것','분석일','고친 날'];
   const lines=[head.map(setukCsvCell).join(',')].concat(rows.map(({r,rec})=>{
     const t=rec.setukEdit||rec.analysis.setuk;
-    return [r.cls.label, r.name, r.uid, t, rec.setukEdit?'선생님이 고침':'AI 초안(고치지 않음)', setukChars(t), setukBytes(t),
+    return [r.cls.label, r.name, r.uid, t, rec.setukEdit?'선생님이 고침':'AI 초안(고치지 않음)', setukBytes(t),
       setukLint(t, r.name).join(' / '), String(rec.at||'').slice(0,10), String(rec.setukEditAt||'').slice(0,10)].map(setukCsvCell).join(',');
   }));
   const scopeName=F.scope==='unit'?(UNIT_MAP[F.scopeUnit]?.title||'대단원'):'전체';

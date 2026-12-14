@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="4.1">
+<meta name="app-version" content="5.0">
 <script src="site-nav.js?v=1.0"></script>
 <script src="access.js?v=1.0"></script>
 <title>AI 분석실 · 수학 학습지+</title>
@@ -163,6 +163,8 @@ tr.in-grp td:nth-child(2){padding-left:34px}
                         (v3.9, 2026-12-04) 📝 세특 참고 초안 — 켜고 분석하면 2026 기재요령(중학교)에 맞춘 과목별 세특 초안을 함께 받는다.
                         교사가 고쳐 쓰는 칸·NEIS 바이트 계산·기재요령 점검 경고·CSV 내보내기. AI 글을 그대로 입력하지 않도록(기재요령 p.19 4-다) 늘 안내한다.
                         (v4.1, 2026-12-10) 분량을 글자 수 대신 나이스 Byte 로 센다(교사 요청) — 분량 고르기·편집칸 표시·한도 경고·CSV·AI 분량 지시가 모두 Byte.
+                        (v5.0, 2026-12-14) 초안을 단원별 나열이 아니라 특성 중심으로 통합해 쓰게 하고(Apps Script 지시), 선생님이 고친 세특(내 것, 최근 3개)을
+                        문체 참고로 함께 보낸다(✍️ 켜고 끔). 점검에 같은 말 되풀이·단원 나열·다른 학생 세특과 같은 구절을 더했다.
      ④ 🔁 복습 출제 (v3.0, 2026-10-16) — 학생 index 가 🔁 단원 복습 문항을 고를 때 쓰는 가중치와 학급 문항 통계(config/reviewPick).
                         AI 를 부르지 않는다. 통계는 마스터 교사가 이 화면을 열 때 전 학생 기록으로 다시 세어, 바뀌었으면 저장한다(ai-lab.js rpClassStats).
    예전에 edit(🕳 예상 오답)과 teacher(📊 빈출 오답 분석 · 🤖 AI 학습 분석)에 흩어져 있던 것을 옮겨 왔다(edit v5.0 · teacher v6.0).
@@ -199,6 +201,8 @@ let tUser=null, scopedTeacher=false, scopeEmails=null, classes={};
 let WORKSHEETS=[], UNITS=[], UNIT_MAP={}, allData={};
 let customSubs=[], TAX=buildTaxonomy([]), CLASS_AVG={};
 let savedStu={}, savedStuLoaded=false;         // savedStu[email][key] = teacher_ai 문서
+let setukPool=[];   // ✍️ 목록 밖 학생(지난 학년도 등)의 teacher_ai 중 고친 세특이 있는 것 [{uid, rec}] (v5.0)
+let setukIdx=null;  // 다른 학생 세특과 같은 구절 찾기용 색인 — 상세 창을 열 때·저장·분석 뒤 다시 만든다 (v5.0)
 let TAB='ws', running=false, stopReq=false;
 const selWs=new Set(), selStu=new Set();
 const F={ grade:'', unit:'', onlyRec:true, cls:'', q:'', scope:'all', scopeUnit:'' };
@@ -231,8 +235,66 @@ const SETUK_BANNED=[
   [/부모|아버지|어머니|아빠|엄마|보호자/, '부모 관련 내용 — 사회·경제적 지위 암시 금지 (p.18)'],
   [/Gemini|ChatGPT|챗GPT|인공지능|\bAI\b|학습지 사이트|온라인 학습지/i, 'AI·학습 사이트 이름 — 필요한 표현인지 확인'],
 ];
-/** 기재요령에 비춰 확인할 것 목록 — 금지라고 단정하지 않고 「확인」을 권한다. name: 학생 이름(있으면 이름이 들어갔는지 본다) */
-function setukLint(t, name){
+/** ✍️ 문체 참고로 보낼 「선생님이 고친 세특」 (v5.0) — items:[{uid, rec}] 중 me 가 고친 것을 최근 것부터 max 개, exclude(지금 분석하는 학생)는 뺀다.
+    before = 고칠 때 바탕이 된 AI 초안(setukBase, v5.0~). v4.x 에 고친 글은 바탕을 적어 두지 않았다 — 고친 때가 지금 초안보다 나중이면 그 초안을 바탕으로 본다.
+    고치지 않고 저장한 글·같은 글은 뺀다 */
+function setukStyleExamples(items, me, exclude, max=3){
+  const my=String(me||'').trim().toLowerCase(), out=[], seen=new Set();
+  const norm=t=>String(t??'').replace(/\r\n?/g,'\n').trim();
+  if(!my) return out;
+  (items||[]).filter(x=>x && x.rec && x.uid!==exclude && norm(x.rec.setukEdit) && String(x.rec.setukEditBy||'').trim().toLowerCase()===my)
+    .sort((a,b)=>String(b.rec.setukEditAt||'').localeCompare(String(a.rec.setukEditAt||'')))
+    .forEach(({rec})=>{
+      if(out.length>=max) return;
+      const after=norm(rec.setukEdit);
+      const before=norm(rec.setukBase!=null?rec.setukBase:(rec.setukEditAt && rec.at && rec.setukEditAt>rec.at ? rec.analysis?.setuk : ''));
+      if(after===before || seen.has(after)) return;
+      seen.add(after); out.push({ before, after });
+    });
+  return out;
+}
+/** 한 글 안에서 되풀이 (v5.0) — 「단원에서」 횟수, 두 어절 넘게 같은 말(낱말마다 두 글자 이상)이 두 번 넘게 나오는 것.
+    「실수가 있었으나 다시 풀며」처럼 이어진 말은 조각(「있었으나 다시」…)으로 쪼개지 않고 가장 긴 것 하나로 */
+function setukRepeats(t){
+  const text=String(t??'');
+  const unit=(text.match(/단원에서/g)||[]).length;
+  const w=text.replace(/[.,!?()·]/g,' ').split(/\s+/).filter(Boolean), found=[];
+  for(let len=6;len>=2;len--){
+    const c=new Map();
+    for(let i=0;i+len<=w.length;i++){ const g=w.slice(i,i+len); if(g.some(x=>x.length<2)) continue; const k=g.join(' '); c.set(k,(c.get(k)||0)+1); }
+    c.forEach((n,k)=>{ if(n>=2 && !found.some(f=>f.n>=n && (' '+f.k+' ').includes(' '+k+' '))) found.push({ k, n }); });
+  }
+  return { unit, phrases:found.sort((a,b)=>b.n-a.n || b.k.length-a.k.length) };
+}
+/** 다른 학생 세특과 같은 구절 (v5.0) — 문장 안에서 띄어쓰기를 하나로 줄여 SETUK_SAME_LEN 자 넘게 똑같은 구간.
+    색인 = setukOverlapIndex([{key:학생, text}]) · 찾기 = setukOverlap(글, 색인, 나) → [{ text, n:같은 학생 수 }] 긴 것부터 */
+const SETUK_SAME_LEN=20;
+function setukSentences(t){ return String(t??'').replace(/\r\n?/g,'\n').split(/\n+|(?<=[.!?])\s+/).map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean); }
+function setukOverlapIndex(entries){
+  const L=SETUK_SAME_LEN, m=new Map();
+  (entries||[]).forEach(({key,text})=>setukSentences(text).forEach(x=>{
+    for(let i=0;i+L<=x.length;i++){ const g=x.slice(i,i+L); let o=m.get(g); if(!o) m.set(g, o=new Set()); o.add(key); }
+  }));
+  return m;
+}
+function setukOverlap(text, idx, self){
+  const L=SETUK_SAME_LEN, out=[];
+  if(!idx || !idx.size) return out;
+  const who=g=>[...(idx.get(g)||[])].filter(k=>k!==self);
+  setukSentences(text).forEach(x=>{
+    let i=0;
+    while(i+L<=x.length){
+      if(!who(x.slice(i,i+L)).length){ i++; continue; }
+      const ks=new Set(); let j=i;
+      for(let w; j+L<=x.length && (w=who(x.slice(j,j+L))).length; j++) w.forEach(k=>ks.add(k));
+      out.push({ text:x.slice(i, j-1+L).trim().replace(/[.,!?]+$/,''), n:ks.size }); i=j;   // n = 이 구간 어디든 20자 넘게 같은 다른 학생 수
+    }
+  });
+  return out.sort((a,b)=>b.text.length-a.text.length);
+}
+/** 기재요령에 비춰 확인할 것 목록 — 금지라고 단정하지 않고 「확인」을 권한다. name: 학생 이름(있으면 이름이 들어갔는지 본다)
+    idx·self (v5.0, 선택): 다른 학생 세특 색인과 이 학생 — 주면 같은 구절도 본다 */
+function setukLint(t, name, idx, self){
   const text=String(t??'').replace(/\r\n/g,'\n'), out=[];
   if(!text.trim()) return out;
   const bytes=setukBytes(text);
@@ -251,13 +313,29 @@ function setukLint(t, name){
     return !(c>=0xAC00 && c<=0xD7A3 && (jong===16 || jong===10));
   });
   if(bad.length) out.push(`명사형 어미(~함·~임)로 끝나지 않는 문장 ${bad.length}개 — 예: 「…${bad[0].slice(-12)}」 (p.30)`);
+  // v5.0 — 되풀이·단원 나열·다른 학생과 같은 구절
+  const rp=setukRepeats(text);
+  if(rp.unit>=3) out.push(`단원을 하나씩 훑은 글 — 「단원에서」 ${rp.unit}번: 특성으로 묶어 쓰면 비슷한 문장이 줄어듦`);
+  if(rp.phrases.length) out.push(`같은 말 되풀이 — ${rp.phrases.slice(0,3).map(x=>`「${x.k}」 ${x.n}번`).join(', ')}`);
+  const ov=setukOverlap(text, idx, self);
+  if(ov.length) out.push(`다른 학생 세특과 같은 구절 — 「${ov[0].text}」 (${ov[0].n}명)${ov.length>1?` 외 ${ov.length-1}곳`:''}`);
   return out;
 }
 /** CSV 한 칸 — 쉼표·따옴표·줄바꿈이 있으면 따옴표로 감싼다 */
 function setukCsvCell(v){ const t=String(v??''); return /[",\n\r]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t; }
 /* SETUK-LIB-END */
 /* 📝 세특 참고 초안 설정 (v3.9 · v4.1 분량은 Byte) — 이 컴퓨터에만 기억한다(localStorage). 관찰 메모는 학생별로 Firestore teacher_ai 문서에(학생은 못 읽음) */
-const SETUK=(()=>{ try{ const o=JSON.parse(localStorage.getItem('aiSetuk')||'{}'); return { on:o.on===true, bytes:setukPrefBytes(o) }; }catch(e){ return { on:false, bytes:900 }; } })();
+const SETUK=(()=>{ try{ const o=JSON.parse(localStorage.getItem('aiSetuk')||'{}'); return { on:o.on===true, bytes:setukPrefBytes(o), style:o.style!==false }; }catch(e){ return { on:false, bytes:900, style:true }; } })();   // style(v5.0): ✍️ 고친 글 문체 참고, 기본 켬
+/** ✍️ 고친 세특을 찾을 곳 (v5.0) — 화면에 불러온 학생 분석(savedStu) + 목록 밖 학생의 고친 글(setukPool) */
+function setukStyleSource(){
+  const out=[];
+  Object.entries(savedStu).forEach(([uid,m])=>Object.values(m||{}).forEach(rec=>{ if(rec) out.push({ uid, rec }); }));
+  return out.concat(setukPool);
+}
+/** 다른 학생 세특 색인 (v5.0) — 고친 글이 있으면 그것, 없으면 AI 초안 */
+function setukOverlapIdx(){
+  return setukIdx || (setukIdx=setukOverlapIndex(setukStyleSource().map(({uid,rec})=>({ key:uid, text:rec.setukEdit||rec.analysis?.setuk||'' }))));
+}
 const saveSetukPref=()=>{ try{ localStorage.setItem('aiSetuk', JSON.stringify(SETUK)); }catch(e){} };
 let setukOldServerWarned=false;
 const OPT={ pred:'missing', freq:'fresh' };
@@ -337,7 +415,9 @@ async function loadSavedStu(uids){
   if(!savedStuLoaded){
     try{
       const s=await getDocs(collectionGroup(db,'teacher_ai'));
-      s.forEach(d=>{ const email=d.ref.path.split('/')[1]; if(!allData[email]) return; (savedStu[email]||(savedStu[email]={}))[d.id]=d.data(); });
+      s.forEach(d=>{ const email=d.ref.path.split('/')[1];
+        if(!allData[email]){ const x=d.data(); if(x.setukEdit) setukPool.push({ uid:email, rec:x }); return; }   // v5.0: 목록 밖 학생의 고친 세특도 문체 참고로
+        (savedStu[email]||(savedStu[email]={}))[d.id]=d.data(); });
       savedStuLoaded=true; return;
     }catch(e){ console.warn('[teacher_ai 묶음 조회 실패 — 학생마다 읽습니다]', e.message); savedStuLoaded='each'; }
   }
@@ -885,6 +965,7 @@ async function renderStu(){
       <div class="row small" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line,#e8e4d9)">
         <label style="display:inline-flex;align-items:center;gap:5px;font-weight:600"><input type="checkbox" ${SETUK.on?'checked':''} onchange="setSetuk('on',this.checked)"> 📝 세특 참고 초안도 쓰기</label>
         <select onchange="setSetuk('bytes',this.value)" ${SETUK.on?'':'disabled'} title="나이스 Byte — 한글 1자 3Byte, 띄어쓰기·영문·숫자·문장부호·엔터 1Byte">${SETUK_BYTE_OPTS.map(n=>`<option value="${n}" ${SETUK.bytes===n?'selected':''}>${n.toLocaleString()}Byte ${n===SETUK_MAX_BYTES?'(한도까지)':'안팎'}</option>`).join('')}</select>
+        <label style="display:inline-flex;align-items:center;gap:5px" title="💾 고친 글 저장한 세특(선생님 것) 가운데 최근 3개를 「문체만 참고하고 내용은 가져오지 말라」는 지시와 함께 AI 에 보냅니다"><input type="checkbox" ${SETUK.style?'checked':''} ${SETUK.on?'':'disabled'} onchange="setSetuk('style',this.checked)"> ✍️ 내가 고친 세특 문체 참고 <span class="muted">(${(()=>{ const n=setukStyleExamples(setukStyleSource(), tUser.email, null, Infinity).length; return n?`고친 글 ${n}개 · 최근 ${Math.min(n,3)}개를 보냄`:'아직 고친 글 없음 — 💾 저장한 것부터 씀'; })()})</span></label>
         <span class="muted">2026 기재요령(중학교) 과목별 세특 한도 1,500Byte · 나이스 기준 한글 3Byte, 띄어쓰기·영문·숫자 1Byte — 선생님 관찰 내용을 더할 자리를 남기려면 짧게</span>
         <button class="btn" style="margin-left:auto" onclick="exportSetukCsv()" title="선택한 학생(없으면 목록 전체)의 세특 초안 — 선생님이 고친 글이 있으면 그것">📥 세특 초안 CSV</button>
       </div>
@@ -912,7 +993,7 @@ async function renderStu(){
   markIndeterminate();
 }
 const fmtDiff=d=>`<span style="color:${d>=0?'var(--green)':'var(--red)'};font-weight:700">${d>0?'+':''}${d}</span>`;
-window.setSetuk=(k,v)=>{ if(k==='on') SETUK.on=!!v; else SETUK.bytes=setukPrefBytes({ bytes:v }); saveSetukPref(); render(); };
+window.setSetuk=(k,v)=>{ if(k==='on') SETUK.on=!!v; else if(k==='style') SETUK.style=!!v; else SETUK.bytes=setukPrefBytes({ bytes:v }); saveSetukPref(); render(); };
 window.setScope=v=>{ if(v==='all'){ F.scope='all'; F.scopeUnit=''; } else { F.scope='unit'; F.scopeUnit=v.slice(5); } render(); };
 window.toggleStu=(u,on)=>{ if(on) selStu.add(u); else selStu.delete(u); render(); };
 window.pickStu=mode=>{
@@ -943,7 +1024,9 @@ async function runStudent(uid, noteOverride){
     catStats:{ wrongTotal:cs.wrongTotal, matched:cs.matched, cats:cs.cats.map(c=>({ name:c.name, count:c.count, subs:c.subs.map(s=>({name:s.name,count:s.count})) })) },
     timeline:{ rows:tl.rows.map(r=>({ date:r.date, title:r.title, firstTryRate:r.firstTryRate, classAvg:r.classAvg, correctRate:r.correctRate })), periods:tl.periods },
     // 세특 분량은 나이스 Byte(v4.1). targetChars 는 Byte 를 모르는 옛 Apps Script(2026-12-04 판)용 — 새 판은 targetBytes 를 쓴다
-    ...(SETUK.on?{ setuk:{ on:true, targetBytes:SETUK.bytes, targetChars:Math.round(SETUK.bytes/3), note:noteOverride!=null?noteOverride:(savedStu[uid]?.[key]?.setukNote||'') } }:{}) });
+    // style(v5.0): 선생님이 고친 세특(다른 학생, 최근 3개) — Apps Script 가 문체만 참고하게 한다
+    ...(SETUK.on?{ setuk:{ on:true, targetBytes:SETUK.bytes, targetChars:Math.round(SETUK.bytes/3), note:noteOverride!=null?noteOverride:(savedStu[uid]?.[key]?.setukNote||''),
+      style:SETUK.style?setukStyleExamples(setukStyleSource(), tUser.email, uid):[] } }:{}) });
   const prev=savedStu[uid]?.[key];
   if(SETUK.on && !out.analysis?.setuk && !setukOldServerWarned){ setukOldServerWarned=true;
     progLog('⚠️ 세특 초안이 오지 않았습니다 — Apps Script(AI 기능)를 새 버전으로 배포해야 합니다. 나머지 분석은 그대로 저장합니다.'); }
@@ -955,10 +1038,11 @@ async function runStudent(uid, noteOverride){
   // 세특(v3.9) — 관찰 메모와 선생님이 고친 글은 다시 분석해도 남긴다(고친 글이 AI 새 초안에 덮이지 않게). 새 초안이 오면 고친 글은 「이전 초안 기준」으로 표시된다
   const note=noteOverride!=null?noteOverride:prev?.setukNote;
   if(note) rec.setukNote=note;
-  if(prev?.setukEdit){ rec.setukEdit=prev.setukEdit; rec.setukEditAt=prev.setukEditAt||''; rec.setukEditBy=prev.setukEditBy||''; }
+  if(prev?.setukEdit){ rec.setukEdit=prev.setukEdit; rec.setukEditAt=prev.setukEditAt||''; rec.setukEditBy=prev.setukEditBy||''; if(prev.setukBase!=null) rec.setukBase=prev.setukBase; }
   if(!rec.analysis.setuk && prev?.analysis?.setuk) rec.analysis.setuk=prev.analysis.setuk;   // 세특을 끄고 다시 분석해도 예전 초안은 남긴다
   await setDoc(doc(db,'records',uid,'teacher_ai',key), rec);
   (savedStu[uid]||(savedStu[uid]={}))[key]=rec;
+  setukIdx=null;
   return rec;
 }
 window.runStuBatch=async()=>{
@@ -1025,7 +1109,7 @@ window.setukLive=uid=>{
   cnt.textContent=`나이스 ${b.toLocaleString()} / ${SETUK_MAX_BYTES.toLocaleString()}Byte`+(b>SETUK_MAX_BYTES?` — ${(b-SETUK_MAX_BYTES).toLocaleString()}Byte 넘음`:'');
   cnt.title='나이스 Byte — 한글 1자 3Byte, 띄어쓰기·영문·숫자·문장부호·엔터 1Byte (2026 기재요령 p.162)';
   cnt.className='setuk-cnt'+(b>SETUK_MAX_BYTES?' over':'');
-  const lint=setukLint(t, stuName(uid));
+  const lint=setukLint(t, stuName(uid), setukOverlapIdx(), uid);
   $('sd-setuk-lint').innerHTML=lint.length?lint.map(x=>`<li>${esc(x)}</li>`).join(''):'<li style="list-style:none;margin-left:-18px;color:var(--green)">✓ 자동 점검에서 걸린 것 없음 — 그래도 내용이 사실인지는 선생님이 확인해 주세요</li>';
 };
 window.setukCopy=async()=>{
@@ -1039,19 +1123,24 @@ async function setukPatch(uid, patch, removeKeys=[]){
   const upd={...patch}; removeKeys.forEach(k=>{ upd[k]=deleteField(); });
   await updateDoc(doc(db,'records',uid,'teacher_ai',key), upd);
   Object.assign(rec, patch); removeKeys.forEach(k=>{ delete rec[k]; });
+  setukIdx=null;
   return rec;
 }
 window.setukSave=async uid=>{
   const st=$('sd-setuk-st'); st.textContent='저장 중…';
   const t=($('sd-setuk')?.value||'').replace(/\r\n/g,'\n').trim(), note=($('sd-setuk-note')?.value||'').trim();
   try{
-    await setukPatch(uid, { setukEdit:t, setukEditAt:new Date().toISOString(), setukEditBy:tUser.email, setukNote:note });
-    st.textContent='✅ 저장했습니다';
+    const rec=savedStu[uid]?.[stuAiKey(F.scope,F.scopeUnit)];
+    const patch={ setukEdit:t, setukEditAt:new Date().toISOString(), setukEditBy:tUser.email, setukNote:note };
+    // ✍️ 문체 참고용 바탕(v5.0) — 처음 고칠 때 화면에 있던 AI 초안. 이미 고친 글을 다시 고치면 처음 바탕을 그대로 둔다(v4.x 에 고친 글은 바탕을 모르니 비워 둔다)
+    if(rec && rec.setukBase==null && !rec.setukEdit && rec.analysis?.setuk) patch.setukBase=rec.analysis.setuk;
+    await setukPatch(uid, patch);
+    st.textContent='✅ 저장했습니다'+(SETUK.style?' — 다음 초안부터 이 글의 문체를 참고합니다':'');
   }catch(e){ st.textContent='❌ '+e.message; }
 };
 window.setukRevert=async uid=>{
   if(!confirm('선생님이 고친 글을 지우고 AI 초안으로 되돌릴까요?')) return;
-  try{ await setukPatch(uid, {}, ['setukEdit','setukEditAt','setukEditBy']); await openStuDetail(uid); }
+  try{ await setukPatch(uid, {}, ['setukEdit','setukEditAt','setukEditBy','setukBase']); await openStuDetail(uid); }
   catch(e){ $('sd-setuk-st').textContent='❌ '+e.message; }
 };
 window.exportSetukCsv=()=>{
@@ -1063,7 +1152,7 @@ window.exportSetukCsv=()=>{
   const lines=[head.map(setukCsvCell).join(',')].concat(rows.map(({r,rec})=>{
     const t=rec.setukEdit||rec.analysis.setuk;
     return [r.cls.label, r.name, r.uid, t, rec.setukEdit?'선생님이 고침':'AI 초안(고치지 않음)', setukBytes(t),
-      setukLint(t, r.name).join(' / '), String(rec.at||'').slice(0,10), String(rec.setukEditAt||'').slice(0,10)].map(setukCsvCell).join(',');
+      setukLint(t, r.name, setukOverlapIdx(), r.uid).join(' / '), String(rec.at||'').slice(0,10), String(rec.setukEditAt||'').slice(0,10)].map(setukCsvCell).join(',');
   }));
   const scopeName=F.scope==='unit'?(UNIT_MAP[F.scopeUnit]?.title||'대단원'):'전체';
   const blob=new Blob(['\ufeff'+lines.join('\r\n')], { type:'text/csv;charset=utf-8' });
@@ -1108,6 +1197,7 @@ window.openStuDetail=async uid=>{
         :'<div class="small muted">유형과 일치한 오답이 없습니다 — 이 학생이 푼 학습지를 📝 학습지 오답 분석으로 먼저 분석해 두면 채워집니다.</div>'}
       ${rec?.pathHits?.length?`<div style="margin-top:10px"><b class="small">🕳 자주 걸린 오답 경로</b><ul style="margin:2px 0 0 18px" class="small">${rec.pathHits.slice(0,8).map(h=>`<li><b>${esc(h.label)}</b> ${h.count}회 ${h.sub?typeBadge(h.sub):''}${h.peers?` <span class="badge" style="background:var(--amb-lt);color:var(--amber)">학급에서도 ${h.peers}명</span>`:''}<span class="path">${esc(h.path)} · 적어 낸 답: ${h.answers.map(esc).join(', ')}</span></li>`).join('')}</ul></div>`:''}
     </div></div>`);
+  setukIdx=null;
   setukLive(uid);
 };
 window.sdRun=async uid=>{

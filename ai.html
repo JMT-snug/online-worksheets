@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="5.0">
+<meta name="app-version" content="5.1">
 <script src="site-nav.js?v=1.0"></script>
 <script src="access.js?v=1.0"></script>
 <title>AI 분석실 · 수학 학습지+</title>
@@ -76,6 +76,10 @@ select:focus,input:focus{outline:none;border-color:var(--accent)}
 .setuk-cnt{font-size:12px;font-weight:600}
 .setuk-cnt.over{color:var(--red)}
 .setuk-lint{margin:6px 0 0 18px;font-size:12px;color:#92400e}
+.setuk-pair.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+@media (max-width:760px){.setuk-pair.two{grid-template-columns:1fr}}
+.setuk-ai{border:1.5px dashed #c4b5fd;border-radius:8px;padding:8px 10px;background:#faf8ff}
+.setuk-ai-text{white-space:pre-wrap;font-size:13px;line-height:1.7;max-height:300px;overflow:auto;margin-top:6px}
 .warn{font-size:12px;color:#92400e;background:#fffbeb;border:1.5px solid #f59e0b;border-radius:8px;padding:8px 12px;margin-bottom:12px;line-height:1.6}
 .bar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--rule);min-width:80px}
 .bar span{display:block;height:100%}
@@ -165,6 +169,8 @@ tr.in-grp td:nth-child(2){padding-left:34px}
                         (v4.1, 2026-12-10) 분량을 글자 수 대신 나이스 Byte 로 센다(교사 요청) — 분량 고르기·편집칸 표시·한도 경고·CSV·AI 분량 지시가 모두 Byte.
                         (v5.0, 2026-12-14) 초안을 단원별 나열이 아니라 특성 중심으로 통합해 쓰게 하고(Apps Script 지시), 선생님이 고친 세특(내 것, 최근 3개)을
                         문체 참고로 함께 보낸다(✍️ 켜고 끔). 점검에 같은 말 되풀이·단원 나열·다른 학생 세특과 같은 구절을 더했다.
+                        (v5.1, 2026-12-15) 고친 글이 있는 학생을 다시 분석하면 고친 글은 그대로 두고 새 AI 초안을 오른쪽에 나란히 보여 준다(교사 요청) —
+                        📋 복사 · ⬆ 편집칸에 넣기(저장해야 바뀜), 목록에 「새 초안」 표시, CSV 에 「새 AI 초안」 칸.
      ④ 🔁 복습 출제 (v3.0, 2026-10-16) — 학생 index 가 🔁 단원 복습 문항을 고를 때 쓰는 가중치와 학급 문항 통계(config/reviewPick).
                         AI 를 부르지 않는다. 통계는 마스터 교사가 이 화면을 열 때 전 학생 기록으로 다시 세어, 바뀌었으면 저장한다(ai-lab.js rpClassStats).
    예전에 edit(🕳 예상 오답)과 teacher(📊 빈출 오답 분석 · 🤖 AI 학습 분석)에 흩어져 있던 것을 옮겨 왔다(edit v5.0 · teacher v6.0).
@@ -202,6 +208,7 @@ let WORKSHEETS=[], UNITS=[], UNIT_MAP={}, allData={};
 let customSubs=[], TAX=buildTaxonomy([]), CLASS_AVG={};
 let savedStu={}, savedStuLoaded=false;         // savedStu[email][key] = teacher_ai 문서
 let setukPool=[];   // ✍️ 목록 밖 학생(지난 학년도 등)의 teacher_ai 중 고친 세특이 있는 것 [{uid, rec}] (v5.0)
+let setukFromAi=new Set();   // v5.1: 「⬆ 편집칸에 넣기」로 새 AI 초안에서 다시 시작한 학생 — 저장할 때 바탕(setukBase)을 그 초안으로
 let setukIdx=null;  // 다른 학생 세특과 같은 구절 찾기용 색인 — 상세 창을 열 때·저장·분석 뒤 다시 만든다 (v5.0)
 let TAB='ws', running=false, stopReq=false;
 const selWs=new Set(), selStu=new Set();
@@ -252,6 +259,11 @@ function setukStyleExamples(items, me, exclude, max=3){
       seen.add(after); out.push({ before, after });
     });
   return out;
+}
+/** 고친 글보다 나중에 다시 분석한 새 AI 초안이 있나 (v5.1) — 있으면 상세 창 오른쪽에 나란히 보여 준다 */
+function setukNewer(rec){
+  const ai=String(rec?.analysis?.setuk||'').trim(), ed=String(rec?.setukEdit||'').trim();
+  return !!(ai && ed && rec.setukEditAt && rec.at && rec.setukEditAt<rec.at && ai!==ed);
 }
 /** 한 글 안에서 되풀이 (v5.0) — 「단원에서」 횟수, 두 어절 넘게 같은 말(낱말마다 두 글자 이상)이 두 번 넘게 나오는 것.
     「실수가 있었으나 다시 풀며」처럼 이어진 말은 조각(「있었으나 다시」…)으로 쪼개지 않고 가장 긴 것 하나로 */
@@ -987,7 +999,7 @@ async function renderStu(){
         <td>${r.sum.avgFirst!=null?r.sum.avgFirst+'%':'-'}</td>
         <td>${r.sum.avgDiff!=null?fmtDiff(r.sum.avgDiff):'-'}</td>
         <td class="hide-sm small">${esc(r.sum.last)}</td>
-        <td class="small">${r.saved?`${fmtAt(r.saved.at).slice(0,10)}${newer(r)?' <span class="badge" style="background:var(--amb-lt);color:var(--amber)">새 기록</span>':''}${r.saved.setukEdit?' <span class="badge" title="선생님이 고친 세특 있음">📝 고침</span>':r.saved.analysis?.setuk?' <span class="badge" title="AI 세특 초안 있음">📝</span>':''}`:'<span class="muted">없음</span>'}</td>
+        <td class="small">${r.saved?`${fmtAt(r.saved.at).slice(0,10)}${newer(r)?' <span class="badge" style="background:var(--amb-lt);color:var(--amber)">새 기록</span>':''}${r.saved.setukEdit?' <span class="badge" title="선생님이 고친 세특 있음">📝 고침</span>'+(setukNewer(r.saved)?' <span class="badge" style="background:#ede9fe;color:#6d28d9" title="고친 뒤에 다시 분석한 새 AI 초안이 있음 — 학생 이름을 누르면 나란히 보입니다">새 초안</span>':''):r.saved.analysis?.setuk?' <span class="badge" title="AI 세특 초안 있음">📝</span>':''}`:'<span class="muted">없음</span>'}</td>
       </tr>`, newer)||'<tr><td colspan="7" class="muted" style="text-align:center;padding:24px">조건에 맞는 학생이 없습니다</td></tr>'}</tbody></table>
     </div>`;
   markIndeterminate();
@@ -1080,12 +1092,14 @@ function timelineSvg(rows){
 function setukCardHtml(uid, rec){
   const ai=rec?.analysis?.setuk||'', edit=rec?.setukEdit||'', note=rec?.setukNote||'';
   const cur=edit||ai;
-  const editOld=edit && ai && rec.setukEditAt && rec.at && rec.setukEditAt<rec.at;
+  const editOld=setukNewer(rec);   // v5.1: 고친 글은 그대로 두고 새 AI 초안을 오른쪽에 나란히
   return `<div class="card setuk-box" style="border-color:#c4b5fd"><div class="card-hdr"><span class="card-title">📝 세특 참고 초안 <span class="small muted">수학 · 과목별 세부능력 및 특기사항</span></span>
       <span class="small muted">${edit?`선생님이 고친 글 · ${fmtAt(rec.setukEditAt||'').slice(0,16)}`:ai?'AI 초안 (아직 안 고침)':''}</span></div><div class="card-body">
     <div class="warn" style="margin-bottom:8px">⚠️ <b>AI 글을 그대로 입력하면 안 됩니다</b> — 2026 기재요령(중학교) p.19 4-다: AI 로 만든 자료를 서술형 항목에 그대로 입력하는 것은 금지, AI 는 윤문 보조로만 쓰고 입력 전 허위·과장·기재요령 위반을 선생님이 확인해야 합니다. 이 초안은 학습지 기록만 보고 쓴 것이라 <b>수업 중 관찰한 내용</b>을 선생님이 더해야 합니다.</div>
     ${cur?`
-      ${editOld?'<div class="small" style="color:var(--amber);margin-bottom:6px">이 글은 이전 AI 초안을 고친 것입니다. 새 초안을 보려면 「AI 초안으로 되돌리기」를 누르세요(고친 글은 지워집니다).</div>':''}
+      ${editOld?'<div class="small" style="color:var(--amber);margin-bottom:6px">이 글은 이전 AI 초안을 고친 것입니다 — 고친 글은 그대로 두고, 다시 분석한 새 AI 초안을 오른쪽에 보여 줍니다. 필요한 문장만 옮겨 쓰거나 「⬆ 편집칸에 넣기」로 통째로 바꿀 수 있습니다(💾 저장해야 바뀝니다).</div>':''}
+      <div class="setuk-pair${editOld?' two':''}"><div>
+      <div class="small muted" style="margin-bottom:4px">${editOld?'✏️ 선생님이 고친 글':''}</div>
       <textarea id="sd-setuk" oninput="setukLive('${esc(uid)}')">${esc(cur)}</textarea>
       <div class="row" style="margin-top:6px;gap:8px">
         <span id="sd-setuk-cnt" class="setuk-cnt"></span>
@@ -1096,7 +1110,14 @@ function setukCardHtml(uid, rec){
           <span id="sd-setuk-st" class="small muted"></span>
         </span>
       </div>
-      <ul id="sd-setuk-lint" class="setuk-lint"></ul>`
+      <ul id="sd-setuk-lint" class="setuk-lint"></ul></div>
+      ${editOld?`<div class="setuk-ai"><div class="small"><b>🤖 새 AI 초안</b> <span class="muted">${esc(fmtAt(rec.at||'').slice(0,16))} 분석 · 나이스 ${setukBytes(ai).toLocaleString()}Byte</span></div>
+        <div id="sd-setuk-ai" class="setuk-ai-text">${esc(ai)}</div>
+        <div class="row" style="margin-top:6px;gap:8px;justify-content:flex-end">
+          <button class="btn" onclick="setukCopyAi('${esc(uid)}')">📋 이 초안 복사</button>
+          <button class="btn" onclick="setukUseAi('${esc(uid)}')" title="편집칸의 글을 이 초안으로 바꿉니다 — 💾 고친 글 저장을 눌러야 저장됩니다">⬆ 편집칸에 넣기</button>
+        </div></div>`:''}
+      </div>`
     :`<div class="small muted">${SETUK.on&&rec&&setukOldServerWarned?'<b style="color:var(--amber)">세특 초안이 오지 않았습니다 — Apps Script(AI 기능)를 새 버전으로 배포해야 합니다.</b> ':''}아직 세특 초안이 없습니다.${SETUK.on?'위의 「🤖 분석하기」를 누르면 함께 만듭니다.':'학생 목록 위의 「📝 세특 참고 초안도 쓰기」를 켜고 분석하면 만듭니다.'}</div>`}
     <div style="margin-top:10px"><b class="small">✍️ 선생님 수업 관찰 메모</b> <span class="small muted">(선택) 발표·질문·모둠 활동처럼 학습지 기록에 없는 것을 적어 두면 다음 분석 때 초안에 반영합니다. 적힌 사실만 쓰도록 지시합니다.</span>
       <textarea id="sd-setuk-note" class="setuk-note" placeholder="예: 일차함수 단원에서 그래프 해석 방법을 친구들에게 설명함">${esc(note)}</textarea></div>
@@ -1117,6 +1138,20 @@ window.setukCopy=async()=>{
   try{ await navigator.clipboard.writeText(t); $('sd-setuk-st').textContent='복사했습니다'; }
   catch(e){ $('sd-setuk').select(); document.execCommand('copy'); $('sd-setuk-st').textContent='복사했습니다'; }
 };
+window.setukCopyAi=async uid=>{
+  const t=savedStu[uid]?.[stuAiKey(F.scope,F.scopeUnit)]?.analysis?.setuk||'';
+  try{ await navigator.clipboard.writeText(t); }
+  catch(e){ const box=$('sd-setuk-ai'), r=document.createRange(); r.selectNodeContents(box); const sel=getSelection(); sel.removeAllRanges(); sel.addRange(r); document.execCommand('copy'); }
+  $('sd-setuk-st').textContent='새 AI 초안을 복사했습니다';
+};
+/** v5.1 — 편집칸의 글을 새 AI 초안으로 바꾼다. 저장은 하지 않는다(💾 를 눌러야 저장, 그때 바탕도 이 초안으로) */
+window.setukUseAi=uid=>{
+  const rec=savedStu[uid]?.[stuAiKey(F.scope,F.scopeUnit)], ta=$('sd-setuk');
+  if(!rec?.analysis?.setuk || !ta) return;
+  if(!confirm('편집칸의 글을 새 AI 초안으로 바꿀까요?\n💾 고친 글 저장을 누르기 전까지는 저장된 고친 글이 그대로 남아 있습니다.')) return;
+  ta.value=rec.analysis.setuk; setukFromAi.add(uid); setukLive(uid);
+  $('sd-setuk-st').textContent='편집칸에 새 AI 초안을 넣었습니다 — 고친 뒤 💾 저장하세요';
+};
 async function setukPatch(uid, patch, removeKeys=[]){
   const key=stuAiKey(F.scope,F.scopeUnit), rec=savedStu[uid]?.[key];
   if(!rec) throw new Error('먼저 분석해 주세요');
@@ -1133,8 +1168,10 @@ window.setukSave=async uid=>{
     const rec=savedStu[uid]?.[stuAiKey(F.scope,F.scopeUnit)];
     const patch={ setukEdit:t, setukEditAt:new Date().toISOString(), setukEditBy:tUser.email, setukNote:note };
     // ✍️ 문체 참고용 바탕(v5.0) — 처음 고칠 때 화면에 있던 AI 초안. 이미 고친 글을 다시 고치면 처음 바탕을 그대로 둔다(v4.x 에 고친 글은 바탕을 모르니 비워 둔다)
-    if(rec && rec.setukBase==null && !rec.setukEdit && rec.analysis?.setuk) patch.setukBase=rec.analysis.setuk;
+    // v5.1: 「⬆ 편집칸에 넣기」로 새 AI 초안에서 다시 시작했으면 바탕도 그 초안으로 바꾼다
+    if(rec && rec.analysis?.setuk && (setukFromAi.has(uid) || (rec.setukBase==null && !rec.setukEdit))) patch.setukBase=rec.analysis.setuk;
     await setukPatch(uid, patch);
+    setukFromAi.delete(uid);
     st.textContent='✅ 저장했습니다'+(SETUK.style?' — 다음 초안부터 이 글의 문체를 참고합니다':'');
   }catch(e){ st.textContent='❌ '+e.message; }
 };
@@ -1148,11 +1185,12 @@ window.exportSetukCsv=()=>{
   const all=stuRowsData(), sel=all.filter(r=>selStu.has(r.uid));
   const rows=(sel.length?sel:all).map(r=>({ r, rec:savedStu[r.uid]?.[key] })).filter(x=>x.rec && (x.rec.setukEdit||x.rec.analysis?.setuk));
   if(!rows.length){ alert('내보낼 세특 초안이 없습니다 — 「📝 세특 참고 초안도 쓰기」를 켜고 먼저 분석해 주세요.'); return; }
-  const head=['학급','이름','이메일','세특','상태','나이스 Byte','기재요령 확인할 것','분석일','고친 날'];
+  const head=['학급','이름','이메일','세특','상태','나이스 Byte','기재요령 확인할 것','분석일','고친 날','새 AI 초안(고친 뒤 다시 분석)'];
   const lines=[head.map(setukCsvCell).join(',')].concat(rows.map(({r,rec})=>{
     const t=rec.setukEdit||rec.analysis.setuk;
-    return [r.cls.label, r.name, r.uid, t, rec.setukEdit?'선생님이 고침':'AI 초안(고치지 않음)', setukBytes(t),
-      setukLint(t, r.name, setukOverlapIdx(), r.uid).join(' / '), String(rec.at||'').slice(0,10), String(rec.setukEditAt||'').slice(0,10)].map(setukCsvCell).join(',');
+    const nw=setukNewer(rec);
+    return [r.cls.label, r.name, r.uid, t, rec.setukEdit?(nw?'선생님이 고침 · 새 AI 초안 있음':'선생님이 고침'):'AI 초안(고치지 않음)', setukBytes(t),
+      setukLint(t, r.name, setukOverlapIdx(), r.uid).join(' / '), String(rec.at||'').slice(0,10), String(rec.setukEditAt||'').slice(0,10), nw?rec.analysis.setuk:''].map(setukCsvCell).join(',');
   }));
   const scopeName=F.scope==='unit'?(UNIT_MAP[F.scopeUnit]?.title||'대단원'):'전체';
   const blob=new Blob(['\ufeff'+lines.join('\r\n')], { type:'text/csv;charset=utf-8' });
@@ -1197,6 +1235,7 @@ window.openStuDetail=async uid=>{
         :'<div class="small muted">유형과 일치한 오답이 없습니다 — 이 학생이 푼 학습지를 📝 학습지 오답 분석으로 먼저 분석해 두면 채워집니다.</div>'}
       ${rec?.pathHits?.length?`<div style="margin-top:10px"><b class="small">🕳 자주 걸린 오답 경로</b><ul style="margin:2px 0 0 18px" class="small">${rec.pathHits.slice(0,8).map(h=>`<li><b>${esc(h.label)}</b> ${h.count}회 ${h.sub?typeBadge(h.sub):''}${h.peers?` <span class="badge" style="background:var(--amb-lt);color:var(--amber)">학급에서도 ${h.peers}명</span>`:''}<span class="path">${esc(h.path)} · 적어 낸 답: ${h.answers.map(esc).join(', ')}</span></li>`).join('')}</ul></div>`:''}
     </div></div>`);
+  setukFromAi.delete(uid);
   setukIdx=null;
   setukLive(uid);
 };

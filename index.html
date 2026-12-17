@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-  <meta name="app-version" content="18.0">
+  <meta name="app-version" content="18.1">
   <script src="site-nav.js?v=1.1" defer></script>
   <script src="access.js?v=1.0"></script>
 <link rel="icon" href="data:,">
@@ -8204,7 +8204,14 @@ function initProblemCanvas(){
   // 크기 동기화 (devicePixelRatio 적용 - 선명한 선)
   const rect=panel.getBoundingClientRect();
   const dpr=window.devicePixelRatio||1;
-  const cssW=rect.width||500, cssH=rect.height||600;
+  /* v18.1: 저장해 둔 필기가 지금 칸보다 아래까지 있으면(그림이 뜨기 전 · 화면을 돌린 뒤) 캔버스를 거기까지는
+     만든다 — 칸 높이에만 맞추면 아랫부분이 잘려 사라진다 */
+  const saved=_pCanvasStore[curQIdx];
+  let inkH=0;   // 가장 아래 획의 위치 (캔버스 실제 픽셀) — 아래에서부터 훑어 처음 만나는 점
+  if(saved && saved.data){
+    for(let i=saved.data.length-1;i>=0;i-=4) if(saved.data[i]){ inkH=Math.floor(i/(saved.width*4))+1; break; }
+  }
+  const cssW=rect.width||500, cssH=Math.max(rect.height||600, Math.ceil(inkH/dpr));
   cv.width=cssW*dpr;
   cv.height=cssH*dpr;
   cv.style.width=cssW+'px';
@@ -8307,6 +8314,15 @@ function initProblemCanvas(){
       try{ cv.releasePointerCapture(e.pointerId); }catch(_){}
       try{ if(_pCanvasIdx>=0) _pCanvasStore[_pCanvasIdx]=cv.getContext('2d').getImageData(0,0,cv.width,cv.height); }catch(e){}
       // imageData는 cv.width(실제 픽셀) 기준이므로 그대로 OK
+      cv._fit();   // 획을 긋는 동안 칸이 커졌으면 지금 맞춘다
+    };
+    /* v18.1: 문제 칸이 캔버스보다 커지면(그림이 늦게 뜬 경우 등) 다시 맞춘다 — 안 그러면 늘어난 아랫부분에 필기가 안 된다.
+       줄어들 때는 그대로 둔다. ⚠️ 획을 긋는 중에는 건드리지 않는다 — cv.width 를 바꾸면 그리던 것이 지워진다. */
+    cv._fit=()=>{
+      if(drawing || _pCanvasIdx!==curQIdx || !panel.contains(cv)) return;
+      const r=panel.getBoundingClientRect();
+      if(r.width<=parseFloat(cv.style.width)+1 && r.height<=parseFloat(cv.style.height)+1) return;
+      initProblemCanvas();
     };
     cv.classList.add('draw-surface');
     _applyTouchAction(cv);
@@ -8317,6 +8333,11 @@ function initProblemCanvas(){
     cv.addEventListener('pointercancel',end);
     cv.addEventListener('pointerleave',end);
     cv.addEventListener('touchend',end);
+  }
+  // v18.1: 그림이 뜨는 등 문제 칸 크기가 바뀌는 것을 지켜본다 (패널은 그대로 남으므로 한 번만 건다)
+  if(window.ResizeObserver && !panel._pcvRO){
+    panel._pcvRO=new ResizeObserver(()=>document.getElementById('problem-canvas')?._fit?.());
+    panel._pcvRO.observe(panel);
   }
 }
 

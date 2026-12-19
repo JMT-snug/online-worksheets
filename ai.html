@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="6.1">
+<meta name="app-version" content="6.2">
 <script src="site-nav.js?v=1.0"></script>
 <script src="access.js?v=1.0"></script>
 <title>AI 분석실 · 수학 학습지+</title>
@@ -195,6 +195,8 @@ tr.in-grp td:nth-child(2){padding-left:34px}
                         작성칸 옆에 그 학생의 점수·관찰기록을 띄운다(grade_drafts·gradebooks 를 읽기만 한다 — 계산은 grade-calc.js).
                         📏 세특 분량을 학생마다 조절(−40%~+10%): 미완료 · 1주 이상 늦은 완료 · 첫 시도 정답률(학급 대비) · 성취도.
                         (v6.1, 2026-12-18 교사 요청) 늦은 완료에 그래프 학습지도 넣는다 — 선생님 채점 시각이 아니라 학생이 그림을 낸 시각(grading_index)으로.
+                        (v6.2, 2026-12-19 교사 요청 「생기부 내용을 표절 검사하듯 전체 기준으로 비교, 비슷한 학생이 있으면 누구랑 얼마나인지만」)
+                        세특 글 전체를 다른 학생 세특과 견줘, 비슷한 정도가 기준(70%, 교사가 정함) 이상인 학생을 이름과 %로 보여 준다 — 편집칸 점검·학생 목록 표시·CSV.
      ④ 🔁 복습 출제 (v3.0, 2026-10-16) — 학생 index 가 🔁 단원 복습 문항을 고를 때 쓰는 가중치와 학급 문항 통계(config/reviewPick).
                         AI 를 부르지 않는다. 통계는 마스터 교사가 이 화면을 열 때 전 학생 기록으로 다시 세어, 바뀌었으면 저장한다(ai-lab.js rpClassStats).
    예전에 edit(🕳 예상 오답)과 teacher(📊 빈출 오답 분석 · 🤖 AI 학습 분석)에 흩어져 있던 것을 옮겨 왔다(edit v5.0 · teacher v6.0).
@@ -234,6 +236,7 @@ let savedStu={}, savedStuLoaded=false;         // savedStu[email][key] = teacher
 let setukPool=[];   // ✍️ 목록 밖 학생(지난 학년도 등)의 teacher_ai 중 고친 세특이 있는 것 [{uid, rec}] (v5.0)
 let setukFromAi=new Set();   // v5.1: 「⬆ 편집칸에 넣기」로 새 AI 초안에서 다시 시작한 학생 — 저장할 때 바탕(setukBase)을 그 초안으로
 let setukIdx=null;  // 다른 학생 세특과 같은 구절 찾기용 색인 — 상세 창을 열 때·저장·분석 뒤 다시 만든다 (v5.0)
+let setukSimIdxC=null;  // 글 전체가 비슷한 학생 찾기용 색인 (v6.2) — setukIdx 와 같은 때에 다시 만든다
 let GSEM=GradeCalc.defaultSem();   // 📒 성적·관찰기록을 볼 학기 (v6.0) — 기억하지 않는다(해가 바뀌면 옛 학기가 남지 않게)
 const gradeCache={};               // 학기 → Promise<{year, sem, books:{bookId:{grade, drafts:{반:문서}, book}}}>
 let TAB='ws', running=false, stopReq=false;
@@ -330,9 +333,60 @@ function setukOverlap(text, idx, self){
   });
   return out.sort((a,b)=>b.text.length-a.text.length);
 }
+/** 글 전체가 다른 학생 글과 얼마나 비슷한가 (v6.2, 2026-12-19 교사 요청 「표절 검사하듯 전체 내용 기준으로, 누구랑 얼마나」)
+    글을 문장별로 나누고 한글·영문·숫자만 남겨(띄어쓰기·문장부호는 뺌) 5글자씩 겹쳐 자른 조각의 집합으로 만든 뒤,
+    두 글의 비슷한 정도 = 2 × 같은 조각 수 ÷ (두 글의 조각 수 합) 을 % 로 본다(Dice). 문장 안에서만 자르므로 문장 순서를 바꾸거나
+    띄어쓰기·문장부호만 바꿔도 그대로 비슷하다고 나오고, 같은 문체라서 겹치는 흔한 말은 5글자 조각으로는 거의 안 잡힌다.
+    기준 SETUK_SIM_MIN = 70% (교사가 정함, 2026-12-19). 예시 글로 잰 값(점검/검증_세특초안.js): 서로 다른 학생 글 28쌍은 최대 6%(보통 1%), 한 문장만 같으면 25%,
+    4문장 중 2문장 같으면 50%대, 뼈대만 같고 단원·낱말만 바꾼 글 65%대, 낱말 몇 개만 바꾼 글 80%대, 그대로·문장 순서만 바꾼 글 100%.
+    그래서 70% 는 베끼거나 낱말 몇 개만 바꾼 글은 잡고, 뼈대만 같은 글(65%대)·절반이 같은 글(50%대)은 놓친다 — 더 넓게 잡으려면 이 숫자를
+    40 안팎으로 낮추면 된다(서로 다른 학생 글은 최대 6% 라 잡음이 거의 없다). 실제 글에서 너무 많이/적게 잡히면 이 숫자만 고치면 된다.
+    ⚠️ 글자 조각이 겹치는 정도만 본다 — 같은 뜻을 다른 말로 풀어 쓴 글은 못 잡는다(같은 내용을 절반쯤 고쳐 쓰면 20%대, 거의 다 고쳐 쓰면 5% 아래).
+    뜻이 같은지까지 보려면 AI 로 견줘야 하는데, 이 검사는 AI 를 부르지 않는다. 화면에도 이 한계를 적어 둔다.
+    색인 = setukSimIndex([{key:학생, label:이름표, text}]) · 찾기 = setukSimilar(글, 색인, 나, 기준%) → [{ key, label, pct }] 비슷한 순.
+    한 학생 글이 여럿(범위마다 따로 분석)이면 가장 비슷한 하나만, 나 자신·조각이 SETUK_SIM_MIN_GRAMS 개 미만인 짧은 글은 안 본다.
+    pct 는 소수점 아래를 버린다 — 100% 는 조각이 모두 같다는 뜻 */
+const SETUK_SIM_MIN=70, SETUK_SIM_GRAM=5, SETUK_SIM_MIN_GRAMS=20;
+function setukGrams(t){
+  const s=new Set();
+  setukSentences(t).forEach(x=>{
+    const y=x.toLowerCase().replace(/[^가-힣a-z0-9]/g,'');
+    for(let i=0;i+SETUK_SIM_GRAM<=y.length;i++) s.add(y.slice(i,i+SETUK_SIM_GRAM));
+  });
+  return s;
+}
+function setukSimIndex(entries){
+  const items=[], post=new Map();
+  (entries||[]).forEach(({key,label,text})=>{
+    const g=setukGrams(text); if(g.size<SETUK_SIM_MIN_GRAMS) return;
+    const n=items.push({ key, label:label||String(key), size:g.size })-1;
+    g.forEach(x=>{ let a=post.get(x); if(!a) post.set(x, a=[]); a.push(n); });
+  });
+  return { items, post };
+}
+function setukSimilar(text, idx, self, min=SETUK_SIM_MIN){
+  const out=[];
+  if(!idx || !idx.items || !idx.items.length) return out;
+  const g=setukGrams(text); if(g.size<SETUK_SIM_MIN_GRAMS) return out;
+  const hit=new Map();   // 색인 항목 번호 → 같은 조각 수
+  g.forEach(x=>{ const a=idx.post.get(x); if(a) a.forEach(n=>hit.set(n,(hit.get(n)||0)+1)); });
+  const best=new Map();
+  hit.forEach((c,n)=>{
+    const it=idx.items[n]; if(it.key===self) return;
+    const pct=Math.floor(200*c/(g.size+it.size));
+    if(pct<min) return;
+    const o=best.get(it.key); if(!o || pct>o.pct) best.set(it.key, { key:it.key, label:it.label, pct });
+  });
+  return [...best.values()].sort((a,b)=>b.pct-a.pct || String(a.label).localeCompare(String(b.label),'ko'));
+}
+/** 「김OO 82% · 이OO 74% 외 1명」 */
+function setukSimText(list, max=3){
+  return list.slice(0,max).map(x=>`${x.label} ${x.pct}%`).join(' · ')+(list.length>max?` 외 ${list.length-max}명`:'');
+}
 /** 기재요령에 비춰 확인할 것 목록 — 금지라고 단정하지 않고 「확인」을 권한다. name: 학생 이름(있으면 이름이 들어갔는지 본다)
-    idx·self (v5.0, 선택): 다른 학생 세특 색인과 이 학생 — 주면 같은 구절도 본다 */
-function setukLint(t, name, idx, self){
+    idx·self (v5.0, 선택): 다른 학생 세특 색인과 이 학생 — 주면 같은 구절도 본다
+    sim (v6.2, 선택): setukSimIndex 로 만든 색인 — 주면 글 전체가 비슷한 학생도 본다 */
+function setukLint(t, name, idx, self, sim){
   const text=String(t??'').replace(/\r\n/g,'\n'), out=[];
   if(!text.trim()) return out;
   const bytes=setukBytes(text);
@@ -357,6 +411,8 @@ function setukLint(t, name, idx, self){
   if(rp.phrases.length) out.push(`같은 말 되풀이 — ${rp.phrases.slice(0,3).map(x=>`「${x.k}」 ${x.n}번`).join(', ')}`);
   const ov=setukOverlap(text, idx, self);
   if(ov.length) out.push(`다른 학생 세특과 같은 구절 — 「${ov[0].text}」 (${ov[0].n}명)${ov.length>1?` 외 ${ov.length-1}곳`:''}`);
+  const sm=setukSimilar(text, sim, self);   // v6.2 — 글 전체 비교
+  if(sm.length) out.push(`다른 학생 세특과 비슷한 글 — ${setukSimText(sm,5)} (글 전체를 견준 글자 조각 겹침 ${SETUK_SIM_MIN}% 이상만 표시 — 같은 뜻을 다른 말로 고쳐 쓴 글은 잡지 못함)`);
   return out;
 }
 /** CSV 한 칸 — 쉼표·따옴표·줄바꿈이 있으면 따옴표로 감싼다 */
@@ -441,6 +497,23 @@ function setukStyleSource(){
 /** 다른 학생 세특 색인 (v5.0) — 고친 글이 있으면 그것, 없으면 AI 초안 */
 function setukOverlapIdx(){
   return setukIdx || (setukIdx=setukOverlapIndex(setukStyleSource().map(({uid,rec})=>({ key:uid, text:rec.setukEdit||rec.analysis?.setuk||'' }))));
+}
+/** 글 전체 비교용 색인 (v6.2) — 같은 글감(고친 글이 있으면 그것, 없으면 AI 초안). 이름표는 「김OO(2학년 3반)」 — 학급을 모르면 이름만.
+    색인을 못 만들어도 세특 화면이 멈추지 않게 빈 색인으로 둔다 */
+function setukSimIdx(){
+  if(setukSimIdxC) return setukSimIdxC;
+  try{
+    return setukSimIdxC=setukSimIndex(setukStyleSource().map(({uid,rec})=>{
+      const c=stuClassOf(uid);
+      return { key:uid, label:stuName(uid)+(c.key?`(${c.label})`:''), text:rec.setukEdit||rec.analysis?.setuk||'' };
+    }));
+  }catch(e){ console.warn('[비슷한 글 색인 실패]', e.message); return setukSimIdxC={ items:[], post:new Map() }; }
+}
+/** 이 학생의 세특(고친 글 먼저)과 비슷한 다른 학생들 — 목록의 표시용 */
+function setukSimOf(uid, rec){
+  const t=rec?.setukEdit||rec?.analysis?.setuk||'';
+  if(!t) return [];
+  try{ return setukSimilar(t, setukSimIdx(), uid); }catch(e){ console.warn('[비슷한 글 찾기 실패]', e.message); return []; }
 }
 /* 그래프를 낸 때 — 채점 요약 grading_index/{이메일}.p (v6.1). 그림 없는 작은 문서라 한 번만 읽는다. 못 읽으면 답안 저장 시각으로 따진다 */
 let gradingIdx={}, gradingIdxP=null;
@@ -1186,12 +1259,19 @@ async function renderStu(){
         <td>${r.sum.avgFirst!=null?r.sum.avgFirst+'%':'-'}</td>
         <td>${r.sum.avgDiff!=null?fmtDiff(r.sum.avgDiff):'-'}</td>
         <td class="hide-sm small">${esc(r.sum.last)}</td>
-        <td class="small">${r.saved?`${fmtAt(r.saved.at).slice(0,10)}${newer(r)?' <span class="badge" style="background:var(--amb-lt);color:var(--amber)">새 기록</span>':''}${r.saved.setukEdit?' <span class="badge" title="선생님이 고친 세특 있음">📝 고침</span>'+(setukNewer(r.saved)?' <span class="badge" style="background:#ede9fe;color:#6d28d9" title="고친 뒤에 다시 분석한 새 AI 초안이 있음 — 학생 이름을 누르면 나란히 보입니다">새 초안</span>':''):r.saved.analysis?.setuk?' <span class="badge" title="AI 세특 초안 있음">📝</span>':''}`:'<span class="muted">없음</span>'}</td>
+        <td class="small">${r.saved?`${fmtAt(r.saved.at).slice(0,10)}${newer(r)?' <span class="badge" style="background:var(--amb-lt);color:var(--amber)">새 기록</span>':''}${r.saved.setukEdit?' <span class="badge" title="선생님이 고친 세특 있음">📝 고침</span>'+(setukNewer(r.saved)?' <span class="badge" style="background:#ede9fe;color:#6d28d9" title="고친 뒤에 다시 분석한 새 AI 초안이 있음 — 학생 이름을 누르면 나란히 보입니다">새 초안</span>':''):r.saved.analysis?.setuk?' <span class="badge" title="AI 세특 초안 있음">📝</span>':''}${simBadge(r)}`:'<span class="muted">없음</span>'}</td>
       </tr>`, newer)||'<tr><td colspan="7" class="muted" style="text-align:center;padding:24px">조건에 맞는 학생이 없습니다</td></tr>'}</tbody></table>
     </div>`;
   markIndeterminate();
 }
 const fmtDiff=d=>`<span style="color:${d>=0?'var(--green)':'var(--red)'};font-weight:700">${d>0?'+':''}${d}</span>`;
+/** 학생 목록의 「🔁 비슷한 글」 표시 (v6.2) — 세특 글 전체가 다른 학생과 SETUK_SIM_MIN% 이상 비슷하면 가장 비슷한 학생 이름·%, 나머지는 「외 N명」. 마우스를 올리면 전부 */
+const simBadge=r=>{
+  const s=r.saved?setukSimOf(r.uid, r.saved):[];
+  if(!s.length) return '';
+  const tip='세특 글 전체가 비슷한 학생 — '+setukSimText(s,10)+' · 글자 조각이 겹치는 정도라서, 같은 뜻을 전혀 다른 말로 고쳐 쓴 글은 잡지 못합니다. 이름을 눌러 열면 점검 목록에 나옵니다';
+  return ` <span class="badge" style="background:#fee2e2;color:#b91c1c" title="${esc(tip)}">🔁 ${esc(s[0].label)} ${s[0].pct}%${s.length>1?` 외 ${s.length-1}명`:''}</span>`;
+};
 window.setSetuk=(k,v)=>{ if(k==='on') SETUK.on=!!v; else if(k==='style') SETUK.style=!!v; else if(k==='auto') SETUK.auto=!!v; else SETUK.bytes=setukPrefBytes({ bytes:v }); saveSetukPref(); render(); };
 /** 📒 학기 고르기 (v6.0) — uid 가 있으면 상세 창의 오른쪽 칸만 다시 그린다(편집 중인 글은 건드리지 않음) */
 window.setGradeSem=async(uid, v)=>{
@@ -1268,7 +1348,7 @@ async function runStudent(uid, noteOverride){
   else if(prev?.setukObs) rec.setukObs=prev.setukObs;
   await setDoc(doc(db,'records',uid,'teacher_ai',key), rec);
   (savedStu[uid]||(savedStu[uid]={}))[key]=rec;
-  setukIdx=null;
+  setukIdx=setukSimIdxC=null;
   return rec;
 }
 window.runStuBatch=async()=>{
@@ -1350,7 +1430,7 @@ window.setukLive=uid=>{
   cnt.textContent=`나이스 ${b.toLocaleString()} / ${SETUK_MAX_BYTES.toLocaleString()}Byte`+(b>SETUK_MAX_BYTES?` — ${(b-SETUK_MAX_BYTES).toLocaleString()}Byte 넘음`:'');
   cnt.title='나이스 Byte — 한글 1자 3Byte, 띄어쓰기·영문·숫자·문장부호·엔터 1Byte (2026 기재요령 p.162)';
   cnt.className='setuk-cnt'+(b>SETUK_MAX_BYTES?' over':'');
-  const lint=setukLint(t, stuName(uid), setukOverlapIdx(), uid);
+  const lint=setukLint(t, stuName(uid), setukOverlapIdx(), uid, setukSimIdx());
   $('sd-setuk-lint').innerHTML=lint.length?lint.map(x=>`<li>${esc(x)}</li>`).join(''):'<li style="list-style:none;margin-left:-18px;color:var(--green)">✓ 자동 점검에서 걸린 것 없음 — 그래도 내용이 사실인지는 선생님이 확인해 주세요</li>';
 };
 window.setukCopy=async()=>{
@@ -1378,7 +1458,7 @@ async function setukPatch(uid, patch, removeKeys=[]){
   const upd={...patch}; removeKeys.forEach(k=>{ upd[k]=deleteField(); });
   await updateDoc(doc(db,'records',uid,'teacher_ai',key), upd);
   Object.assign(rec, patch); removeKeys.forEach(k=>{ delete rec[k]; });
-  setukIdx=null;
+  setukIdx=setukSimIdxC=null;
   return rec;
 }
 window.setukSave=async uid=>{
@@ -1410,7 +1490,7 @@ window.exportSetukCsv=()=>{
     const t=rec.setukEdit||rec.analysis.setuk;
     const nw=setukNewer(rec);
     return [r.cls.label, r.name, r.uid, t, rec.setukEdit?(nw?'선생님이 고침 · 새 AI 초안 있음':'선생님이 고침'):'AI 초안(고치지 않음)', setukBytes(t),
-      setukLint(t, r.name, setukOverlapIdx(), r.uid).join(' / '), String(rec.at||'').slice(0,10), String(rec.setukEditAt||'').slice(0,10), nw?rec.analysis.setuk:''].map(setukCsvCell).join(',');
+      setukLint(t, r.name, setukOverlapIdx(), r.uid, setukSimIdx()).join(' / '), String(rec.at||'').slice(0,10), String(rec.setukEditAt||'').slice(0,10), nw?rec.analysis.setuk:''].map(setukCsvCell).join(',');
   }));
   const scopeName=F.scope==='unit'?(UNIT_MAP[F.scopeUnit]?.title||'대단원'):'전체';
   const blob=new Blob(['\ufeff'+lines.join('\r\n')], { type:'text/csv;charset=utf-8' });
@@ -1461,7 +1541,7 @@ window.openStuDetail=async uid=>{
     </div></div>`);
   $('modal').firstElementChild.classList.add('wide');
   setukFromAi.delete(uid);
-  setukIdx=null;
+  setukIdx=setukSimIdxC=null;
   setukLive(uid);
 };
 window.sdRun=async uid=>{

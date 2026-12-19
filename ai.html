@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="6.4">
+<meta name="app-version" content="6.5">
 <script src="site-nav.js?v=1.0"></script>
 <script src="access.js?v=1.0"></script>
 <title>AI 분석실 · 수학 학습지+</title>
@@ -200,6 +200,7 @@ tr.in-grp td:nth-child(2){padding-left:34px}
                         (v6.3, 2026-12-19 교사 요청 「팝업에서 저장하면 새로고침 없이 바로 반영」) 상세 창에서 고친 글을 저장·되돌리면 뒤의 학생 목록(📝 고침·🔁 비슷한 글)과
                         창 윗줄·↩ 버튼을 바로 바꾼다 — 메모리의 글로 다시 그릴 뿐 Firestore 를 다시 읽지 않는다.
                         (v6.4, 2026-12-19) 화면·CSV 의 저장 시각과 날짜를 한국 시간으로 보인다(그 전에는 UTC 글자를 그대로 잘라 9시간 이르게 보였다).
+                        (v6.5, 2026-12-19) 목록의 「최근 풀이」와 시간 흐름의 날짜도 한국 날짜로 (kstDates — 공용 ai-lab.js 는 안 고침).
      ④ 🔁 복습 출제 (v3.0, 2026-10-16) — 학생 index 가 🔁 단원 복습 문항을 고를 때 쓰는 가중치와 학급 문항 통계(config/reviewPick).
                         AI 를 부르지 않는다. 통계는 마스터 교사가 이 화면을 열 때 전 학생 기록으로 다시 세어, 바뀌었으면 저장한다(ai-lab.js rpClassStats).
    예전에 edit(🕳 예상 오답)과 teacher(📊 빈출 오답 분석 · 🤖 AI 학습 분석)에 흩어져 있던 것을 옮겨 왔다(edit v5.0 · teacher v6.0).
@@ -555,6 +556,9 @@ const fmtAt=iso=>{
   const s=String(iso), t=s.includes('T')?Date.parse(s):NaN;
   return (Number.isNaN(t)?s:new Date(t+9*3600*1000).toISOString()).slice(0,16).replace('T',' ');
 };
+/* 「최근 풀이」·시간 순 표의 날짜를 한국 날짜로 (v6.5). ai-lab.js 의 recDate 는 저장값(UTC) 글자의 앞 10자를 쓰므로, 날짜를 세는 곳에는 날짜만 한국 날짜로 바꾼 사본을 건넨다.
+   원본 기록의 시각은 그대로 — 「새 기록」 비교와 늦은 완료 계산이 쓴다 */
+const kstDates=wsMap=>Object.fromEntries(Object.entries(wsMap||{}).map(([id,r])=>[id, r&&{ ...r, completedAt:fmtAt(r.completedAt).slice(0,10), lastUpdated:fmtAt(r.lastUpdated).slice(0,10) }]));
 const $=id=>document.getElementById(id);
 function toast(msg){ const t=document.createElement('div'); t.textContent=msg;
   t.style.cssText='position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#1c1917;color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;z-index:2000;max-width:90vw';
@@ -1197,7 +1201,7 @@ function stuRowsData(){
   return Object.keys(allData).map(uid=>{
     const c=stuClassOf(uid);
     const targets=stuTargets(uid);
-    return { uid, name:stuName(uid), cls:c, targets, sum:studentSummary(allData[uid], targets, CLASS_AVG),
+    return { uid, name:stuName(uid), cls:c, targets, sum:studentSummary(kstDates(allData[uid]), targets, CLASS_AVG),
       saved:savedStu[uid]?.[stuAiKey(F.scope,F.scopeUnit)]||null };
   }).filter(r=>(!F.cls || r.cls.key===F.cls) && r.targets.length && (!q || r.name.toLowerCase().includes(q) || r.uid.includes(q)))
     .sort((a,b)=>a.name.localeCompare(b.name,'ko'));
@@ -1312,7 +1316,7 @@ async function runStudent(uid, noteOverride){
      그래프는 오답 글이 없으므로 위 worksheets(오답 문항 목록)에는 없고, 유형 개수로만 반영된다.
      (📝 학습지 오답 분석 — 예상·빈출 오답을 AI 가 분석하는 쪽 — 에서는 그래프를 예전부터 제외한다.) */
   const cs=mergeCatStats(targets.map(ws=>studentWsTypes(ws, wsMap[ws.id], TAX)), TAX);
-  const tl=studentTimeline(targets, wsMap, CLASS_AVG, TAX);
+  const tl=studentTimeline(targets, kstDates(wsMap), CLASS_AVG, TAX);
   const key=stuAiKey(F.scope, F.scopeUnit);
   const unitTitle=F.scope==='unit'?(UNIT_MAP[F.scopeUnit]?.title||''):'';
   const prevCount=savedStu[uid]?.[key]?.count||0;
@@ -1535,7 +1539,7 @@ window.openStuDetail=async uid=>{
   const wsMap=allData[uid]||{};
   const targets=stuTargets(uid);
   const cs=mergeCatStats(targets.map(ws=>studentWsTypes(ws, wsMap[ws.id], TAX)), TAX);   // 그래프 오답 유형 포함 (v1.9)
-  const tl=studentTimeline(targets, wsMap, CLASS_AVG, TAX);
+  const tl=studentTimeline(targets, kstDates(wsMap), CLASS_AVG, TAX);
   const byCat={}; cs.cats.forEach(c=>{ byCat[c.code]={n:c.count}; });
   const a=rec?.analysis||{};
   const list=arr=>arr?.length?`<ul style="margin:2px 0 0 18px">${arr.map(s=>`<li>${esc(s)}</li>`).join('')}</ul>`:'';

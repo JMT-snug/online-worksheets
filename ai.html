@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="6.3">
+<meta name="app-version" content="6.4">
 <script src="site-nav.js?v=1.0"></script>
 <script src="access.js?v=1.0"></script>
 <title>AI 분석실 · 수학 학습지+</title>
@@ -199,6 +199,7 @@ tr.in-grp td:nth-child(2){padding-left:34px}
                         세특 글 전체를 다른 학생 세특과 견줘, 비슷한 정도가 기준(70%, 교사가 정함) 이상인 학생을 이름과 %로 보여 준다 — 편집칸 점검·학생 목록 표시·CSV.
                         (v6.3, 2026-12-19 교사 요청 「팝업에서 저장하면 새로고침 없이 바로 반영」) 상세 창에서 고친 글을 저장·되돌리면 뒤의 학생 목록(📝 고침·🔁 비슷한 글)과
                         창 윗줄·↩ 버튼을 바로 바꾼다 — 메모리의 글로 다시 그릴 뿐 Firestore 를 다시 읽지 않는다.
+                        (v6.4, 2026-12-19) 화면·CSV 의 저장 시각과 날짜를 한국 시간으로 보인다(그 전에는 UTC 글자를 그대로 잘라 9시간 이르게 보였다).
      ④ 🔁 복습 출제 (v3.0, 2026-10-16) — 학생 index 가 🔁 단원 복습 문항을 고를 때 쓰는 가중치와 학급 문항 통계(config/reviewPick).
                         AI 를 부르지 않는다. 통계는 마스터 교사가 이 화면을 열 때 전 학생 기록으로 다시 세어, 바뀌었으면 저장한다(ai-lab.js rpClassStats).
    예전에 edit(🕳 예상 오답)과 teacher(📊 빈출 오답 분석 · 🤖 AI 학습 분석)에 흩어져 있던 것을 옮겨 왔다(edit v5.0 · teacher v6.0).
@@ -547,7 +548,13 @@ let RP=null;               // config/reviewPick — { weights, weightsAt, weight
 const RV={ scope:'all', ws:new Set(), types:new Set() };   // 🔎 검토 범위 (v2.0) — scope: 'all' | 'ws' | 'type'
 
 const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-const fmtAt=iso=>iso?String(iso).slice(0,16).replace('T',' '):'';
+/* 저장한 시각(ISO, UTC) → 화면에 보일 한국 시간 'YYYY-MM-DD HH:MM' (v6.4 — 그 전에는 글자를 그대로 잘라 9시간 이르게 보였다).
+   접속 권한(access.js)처럼 UTC+9 로 센다. 시각이 없는 글자(날짜만)나 못 읽는 글자는 그대로 */
+const fmtAt=iso=>{
+  if(!iso) return '';
+  const s=String(iso), t=s.includes('T')?Date.parse(s):NaN;
+  return (Number.isNaN(t)?s:new Date(t+9*3600*1000).toISOString()).slice(0,16).replace('T',' ');
+};
 const $=id=>document.getElementById(id);
 function toast(msg){ const t=document.createElement('div'); t.textContent=msg;
   t.style.cssText='position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#1c1917;color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;z-index:2000;max-width:90vw';
@@ -1509,12 +1516,12 @@ window.exportSetukCsv=()=>{
     const t=rec.setukEdit||rec.analysis.setuk;
     const nw=setukNewer(rec);
     return [r.cls.label, r.name, r.uid, t, rec.setukEdit?(nw?'선생님이 고침 · 새 AI 초안 있음':'선생님이 고침'):'AI 초안(고치지 않음)', setukBytes(t),
-      setukLint(t, r.name, setukOverlapIdx(), r.uid, setukSimIdx()).join(' / '), String(rec.at||'').slice(0,10), String(rec.setukEditAt||'').slice(0,10), nw?rec.analysis.setuk:''].map(setukCsvCell).join(',');
+      setukLint(t, r.name, setukOverlapIdx(), r.uid, setukSimIdx()).join(' / '), fmtAt(rec.at).slice(0,10), fmtAt(rec.setukEditAt).slice(0,10), nw?rec.analysis.setuk:''].map(setukCsvCell).join(',');
   }));
   const scopeName=F.scope==='unit'?(UNIT_MAP[F.scopeUnit]?.title||'대단원'):'전체';
   const blob=new Blob(['\ufeff'+lines.join('\r\n')], { type:'text/csv;charset=utf-8' });
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
-  a.download=`세특참고초안_${scopeName}_${new Date().toISOString().slice(0,10)}.csv`;
+  a.download=`세특참고초안_${scopeName}_${fmtAt(new Date().toISOString()).slice(0,10)}.csv`;
   document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 };
 window.openStuDetail=async uid=>{

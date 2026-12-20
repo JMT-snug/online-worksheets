@@ -1,6 +1,6 @@
-/* grade-calc.js v1.0 (2026-12-18) — 📒 성적의 순수 계산(Firebase·화면과 무관)
+/* grade-calc.js v1.1 (2026-12-20 🏷 총평 키워드 · v1.0 2026-12-18) — 📒 성적의 순수 계산(Firebase·화면과 무관)
    grades.html(성적 화면)과 ai.html(세특 작성칸 옆의 성적·관찰기록)이 같이 읽는다 — 계산 규칙은 여기 한 곳에만 둔다.
-   검증: 점검/검증_성적.js · 점검/검증_관찰기록.js */
+   검증: 점검/검증_성적.js · 점검/검증_관찰기록.js · 점검/검증_총평키워드.js */
 window.GradeCalc = (function(){
   var EPS = 1e-9;
   var DEF_CUT = { A:90, B:80, C:70, D:60 };
@@ -308,6 +308,61 @@ window.GradeCalc = (function(){
   }
   /* 초안을 만든 뒤 관찰기록이 바뀌었는지 알아보는 서명 */
   function obsSig(records){ return hash(JSON.stringify((records || []).map(function(r){ return [r.title, r.text]; }))); }
+  /* ── 🏷 총평 키워드 (grades v3.0, 2026-12-20 교사 요청) ──────────────
+     세특 초안의 총평(메타인지·자기주도 학습·과제 집착력 …)은 선생님이 키워드를 켠 학생에게만 쓴다 — 학습지는 누구나 오답을 고쳐
+     완료하므로, 풀이 기록만으로 쓰면 모든 학생에게 같은 말이 붙는다.
+       키워드 목록  grade_drafts/_setuk_keywords = { bank:[{name, desc, src}] }  — 학년도·반과 무관, 교사만(규칙은 그대로)
+       학생별 선택  grade_drafts/{학년도-학년-학기_반}.kw = { 이메일: ['메타인지', …] }  — 모두 끈 것도 [] 로 남긴다 */
+  var KW_BANK_ID = '_setuk_keywords';
+  var KW_MAX_PER_STUDENT = 5, KW_NAME_MAX = 20, KW_DESC_MAX = 120, KW_BANK_MAX = 60;
+  // 처음 보이는 목록 — 2022 개정 수학과 교과 역량(문제해결·추론·의사소통·연결·정보처리)과 우수 사례에서 자주 쓰는 특성
+  var KW_PRESETS = [
+    ['메타인지', '아는 것과 모르는 것을 구분하고 자신의 풀이 과정을 스스로 점검하고 조절함'],
+    ['자기주도 학습', '부족한 부분을 스스로 찾아 학습 방법과 계획을 정해 보충함'],
+    ['과제 집착력', '어려운 문제를 끝까지 붙들고 여러 방법을 시도해 해결함'],
+    ['오류 분석', '틀린 까닭을 스스로 따져 보고 같은 실수를 줄여 감'],
+    ['문제해결력', '문제 상황을 파악해 알맞은 전략을 세우고 해결함'],
+    ['수학적 추론', '규칙을 발견하고 근거를 들어 논리적으로 설명함'],
+    ['수학적 의사소통', '생각과 풀이 과정을 수학 용어·식·그래프로 분명하게 설명함'],
+    ['수학적 연결', '배운 개념을 서로 또는 실생활·다른 교과와 연결함'],
+    ['정보처리', '자료를 정리해 해석하고 공학 도구를 알맞게 활용함'],
+    ['창의적 사고', '다른 풀이나 새로운 관점의 방법을 생각해 냄'],
+    ['탐구심', '원리에 궁금증을 갖고 질문하며 스스로 더 알아봄'],
+    ['협력·나눔', '친구에게 설명하고 함께 해결하며 도움을 줌'],
+    ['꾸준함', '맡은 과제를 미루지 않고 끝까지 성실하게 해냄']
+  ].map(function(p){ return { name: p[0], desc: p[1], src: 'preset' }; });
+  function oneLine(v, max){ return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max); }
+  function kwName(v){ return oneLine(v, KW_NAME_MAX); }
+  function kwKey(v){ return kwName(v).replace(/\s/g, '').toLowerCase(); }   // 「과제 집착력」 = 「과제집착력」
+  /* 목록 정리 — 빈 이름·같은 키워드는 버리고 60개까지 */
+  function normBank(list){
+    var seen = {}, out = [];
+    (Array.isArray(list) ? list : []).forEach(function(k){
+      var name = kwName(k && k.name), key = kwKey(name);
+      if(!key || seen[key] || out.length >= KW_BANK_MAX) return;
+      seen[key] = true;
+      out.push({ name: name, desc: oneLine(k.desc, KW_DESC_MAX), src: k.src === 'preset' || k.src === 'web' ? k.src : 'teacher' });
+    });
+    return out;
+  }
+  /* 저장된 문서 → 목록. 아직 저장한 적이 없으면 기본 목록 */
+  function bankOf(data){ return normBank(data && Array.isArray(data.bank) ? data.bank : KW_PRESETS); }
+  /* 학생의 키워드 — 이 반 문서에 그 학생 칸이 있으면(모두 끈 [] 포함) 그것, 없으면(반을 옮긴 학생) 다른 반 문서의 것 */
+  function kwOf(drafts, email, cn){
+    var order = docOrder(drafts, cn);
+    for(var i = 0; i < order.length; i++){
+      var d = drafts[order[i]], v = d && d.kw && d.kw[email];
+      if(!Array.isArray(v)) continue;
+      if(order[i] === String(cn) || v.length) return v.map(kwName).filter(Boolean);
+    }
+    return [];
+  }
+  /* AI 에 보낼 꼴 — 이름에 목록의 설명을 붙인다 */
+  function kwWithDesc(names, bank){
+    var by = {}; (bank || []).forEach(function(k){ by[kwKey(k.name)] = k.desc || ''; });
+    return (names || []).slice(0, KW_MAX_PER_STUDENT).map(function(n){ return { name: kwName(n), desc: by[kwKey(n)] || '' }; }).filter(function(k){ return k.name; });
+  }
+
   /* gradebooks 문서 → 계산에 쓰는 꼴 */
   function normBook(d){
     d = d || {};
@@ -332,6 +387,8 @@ window.GradeCalc = (function(){
     hash: hash, studentSig: studentSig, classSig: classSig, parsePaste: parsePaste, csv: csv, chatText: chatText,
     numOf: numOf, orderEmails: orderEmails, parseNum: parseNum, autoNums: autoNums, matchNumPaste: matchNumPaste, dupNums: dupNums,
     MISC_ID: MISC_ID, MISC_NAME: MISC_NAME, OBS_MAX: OBS_MAX, scoreRec: scoreRec, obsText: obsText, actList: actList,
-    studentReport: studentReport, obsRecords: obsRecords, obsSig: obsSig, normBook: normBook
+    studentReport: studentReport, obsRecords: obsRecords, obsSig: obsSig, normBook: normBook,
+    KW_BANK_ID: KW_BANK_ID, KW_MAX_PER_STUDENT: KW_MAX_PER_STUDENT, KW_NAME_MAX: KW_NAME_MAX, KW_DESC_MAX: KW_DESC_MAX, KW_BANK_MAX: KW_BANK_MAX,
+    KW_PRESETS: KW_PRESETS, kwName: kwName, kwKey: kwKey, normBank: normBank, bankOf: bankOf, kwOf: kwOf, kwWithDesc: kwWithDesc
   };
 })();

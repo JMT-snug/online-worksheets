@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
-<meta name="app-version" content="grades-v2.0">
+<meta name="app-version" content="grades-v3.0">
 <script src="site-nav.js?v=1.3"></script>
 <script src="access.js?v=1.0"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -24,9 +24,14 @@
           👀 관찰기록 탭 — 학급마다 수행평가별·🗒 수시 관찰·직접 만든 활동별로 학생 한 명씩 글을 적는다(적는 즉시 저장, 학생에게는 안 보임).
           grade_drafts 문서의 obs·acts 에 둔다(교사만 읽고 쓰는 문서라 규칙은 그대로). ai.html 이 읽어 세특 초안에 반영하고 작성칸 옆에 보여 준다.
           계산 함수는 grade-calc.js 로 옮겼다.
+  · v3.0 (2026-12-20 교사 요청 「총평을 위한 키워드 입력 · 우수 사례에서 키워드 추출 + 교사 추가 → 학생별 토글」):
+          🏷 총평 키워드 탭 — 키워드 목록(기본 13개 + 교사 추가 + 🌐 우수 사례에서 추출)을 두고 학생마다 눌러 켜고 끈다(적는 즉시 저장, 학생에게는 안 보임).
+          ai.html 세특 초안의 총평(메타인지·자기주도 학습·과제 집착력 …)은 키워드를 켠 학생에게만 쓴다.
+          목록 = grade_drafts/_setuk_keywords, 학생별 선택 = grade_drafts 문서의 kw(교사만 읽고 쓰는 문서라 규칙은 그대로). 추출은 AI기능 Apps Script action:'setukKeywords'.
   · Firestore
       gradebooks/{학년도-학년-학기}         평가 계획 — 학생도 읽음(점수 없음), 쓰기는 전체 권한 교사
-      grade_drafts/{학년도-학년-학기_반}    입력 중인 점수·공개/발송 표시 — 교사만 (공개 전 점수는 학생이 볼 수 없다)
+      grade_drafts/{학년도-학년-학기_반}    입력 중인 점수·공개/발송 표시·관찰기록·총평 키워드 — 교사만 (공개 전 점수는 학생이 볼 수 없다)
+      grade_drafts/_setuk_keywords        🏷 총평 키워드 목록 — 교사만
       grades/{이메일}                       공개한 점수만 옮겨 적은 학생 문서 — 학생은 자기 것만 읽음
       teacher_data/{uid}.classes[학급키].nums  학급 번호 { 이메일: 번호 } — 그 학급이 저장된 문서에 필드 하나만 쓴다(관리 화면의 명단 수정과 같은 방식)
   · 챗 발송은 오류신고 Apps Script(「각종 알림」)의 action:'chat' — 교사 로그인 토큰(idToken)을 같이 보낸다.
@@ -127,6 +132,22 @@ table.sheet{border-collapse:separate;border-spacing:0;width:100%;font-size:13px}
 .as-card.act-form{border-left:4px solid var(--accent)}
 .as-card.act-form input[type=date]{padding:5px 8px;border:1.5px solid var(--rule);border-radius:7px;font-family:inherit;font-size:13px}
 
+/* 🏷 총평 키워드 */
+.as-card.kw-card{border-left:4px solid #7c3aed}
+.kw-bank{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 10px}
+.kw-item{display:inline-flex;align-items:center;gap:4px;padding:3px 4px 3px 11px;border:1.5px solid #ddd6fe;background:#f5f3ff;color:#5b21b6;border-radius:999px;font-size:12px;font-weight:700}
+.kw-item button{border:none;background:none;color:#8b5cf6;cursor:pointer;font-size:11px;font-family:inherit;padding:0 5px}
+.kw-item button:hover{color:var(--red)}
+.sheet td.kw-td{white-space:normal;width:100%;min-width:320px;text-align:left;padding:5px 8px}
+.kw-chip{display:inline-block;margin:2px 4px 2px 0;padding:2px 10px;border-radius:999px;border:1.5px solid var(--rule);background:var(--paper);color:var(--ink3);font-size:12px;font-weight:700;font-family:inherit;cursor:pointer}
+.kw-chip:hover{border-color:#a78bfa;color:#5b21b6}
+.kw-chip.on{background:#7c3aed;border-color:#7c3aed;color:#fff}
+.kw-chip.gone.on{border-style:dashed;border-color:#4c1d95}
+.sheet td.kw-obs{font-size:12px;color:var(--ink2)}
+.kw-panel textarea{width:100%;margin:8px 0;padding:8px 10px;border:1.5px solid var(--rule);border-radius:8px;font-family:inherit;font-size:13px;resize:vertical}
+.kw-found{display:flex;flex-direction:column;gap:4px;margin:8px 0;max-height:320px;overflow:auto}
+.kw-found label{cursor:pointer;align-items:baseline}
+
 /* 평가 설정 */
 .as-card{background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:12px 14px;margin-bottom:10px}
 .as-card.exam{border-left:4px solid #6366f1}
@@ -226,7 +247,7 @@ table.sheet{border-collapse:separate;border-spacing:0;width:100%;font-size:13px}
 <div id="toast"></div>
 
 <!-- ══════════ 순수 계산은 grade-calc.js (ai.html 과 함께 씀 · 점검/검증_성적.js 가 시험한다) ══════════ -->
-<script src="grade-calc.js?v=1.0"></script>
+<script src="grade-calc.js?v=1.1"></script>
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
@@ -244,6 +265,9 @@ const FB = {
 const SITE_URL = 'https://jmt-snug.github.io/online-worksheets/grades.html';   // 챗 안내에 붙이는 주소
 const LS_KEY = 'grades.sel.v1';
 const CHAT_CHUNK = 15;   // 한 번 요청에 보내는 학생 수 (Apps Script 실행 시간 한도 6분 안에 넉넉히)
+// 🌐 키워드 추출은 AI기능 Apps Script 웹앱 (ai.html·edit 과 같은 것) — 챗 발송(「각종 알림」)과는 다른 서버
+const AI_URL = 'https://script.google.com/macros/s/AKfycbxlfk09F9LFEwl7MUeUg3ujfoNOjJomX28SNyjc9lnDBJYJYebBudsxqQtuVk9KZ1Wp/exec';
+const AI_TOKEN = 'snug-ai-assist';
 const GC = window.GradeCalc;
 
 const fbApp = initializeApp(FB);
@@ -275,6 +299,8 @@ let drafts = {};                        // 반 → grade_drafts 문서
 let names = {};                         // 이메일 → 이름
 let tab = 'input', selCls = '', selAid = '';
 let selObs = '';                        // 👀 관찰기록에서 고른 것 — 수행평가 ID · 활동 ID · 'misc'
+let bank = [];                          // 🏷 총평 키워드 목록 [{name, desc, src}]
+let kwp = null;                         // 🌐 우수 사례 추출 창 { text, busy, msg, found, sources }
 let actForm = null;                     // 활동 만들기·고치기 창 { mode:'new' } | { mode:'edit', id }
 let editBook = null, setDirty = false;  // 평가 설정 편집 중 사본
 let loadErr = '';
@@ -426,7 +452,7 @@ async function startTeacher(){
   $('pg-sub').innerHTML = role === 'base'
     ? '평가 계획(지필·수행 평가, 하위 문항, 반영비율)을 만들고 학급별로 점수를 입력합니다. 평가마다 <b>「📢 공개」</b>를 눌러야 학생 화면에 보이고, 공개한 점수를 <b>💬 구글 챗</b>으로 보낼 수 있습니다.'
     : '담당 학급의 점수를 입력하고 공개·발송합니다. 평가 계획(평가 종류·문항·반영비율)은 전체 권한 교사가 만듭니다.';
-  $('pg-sub').innerHTML += ' <b>👀 관찰기록</b>은 교사만 보며, 🤖 AI 분석실의 세특 초안에 반영됩니다.';
+  $('pg-sub').innerHTML += ' <b>👀 관찰기록</b>과 <b>🏷 총평 키워드</b>는 교사만 보며, 🤖 AI 분석실의 세특 초안에 반영됩니다.';
   $('view').innerHTML = '<div class="loading">학급을 불러오는 중…</div>';
   try{ await loadClasses(); }
   catch(e){ $('view').innerHTML = `<div class="warn-box">학급을 불러오지 못했습니다: ${esc(e.message)}</div>`; return; }
@@ -438,14 +464,14 @@ async function startTeacher(){
   selSem = (saved.y === selYear && (saved.s === 1 || saved.s === 2)) ? saved.s : GC.defaultSem();
   const gs = gradeOptions();
   selGrade = gs.includes(Number(saved.g)) ? Number(saved.g) : gs[0];
-  tab = ['input', 'obs', 'summary', 'settings'].includes(saved.t) ? saved.t : 'input';
+  tab = ['input', 'obs', 'kw', 'summary', 'settings'].includes(saved.t) ? saved.t : 'input';
   selCls = saved.c ? String(saved.c) : '';
   selAid = saved.a || '';
   selObs = saved.o || '';
-  // AI 분석실의 「✏️ 관찰기록 적기」 링크 — grades.html?tab=obs&g=1&s=2&c=3
+  // AI 분석실의 「✏️ 관찰기록 적기」·「🏷 키워드 정하기」 링크 — grades.html?tab=obs|kw&g=1&s=2&c=3
   const qp = new URLSearchParams(location.search);
-  if(qp.get('tab') === 'obs'){
-    tab = 'obs'; selYear = Access.schoolYear();
+  if(qp.get('tab') === 'obs' || qp.get('tab') === 'kw'){
+    tab = qp.get('tab'); selYear = Access.schoolYear();
     const g = Number(qp.get('g')), s = Number(qp.get('s'));
     if(gradeOptions().includes(g)) selGrade = g;
     if(s === 1 || s === 2) selSem = s;
@@ -532,19 +558,21 @@ const curA = () => (book && book.assessments.find(a => a.id === selAid)) || null
 
 async function loadBook(){
   await flushNow();
-  book = null; bookExists = false; drafts = {}; editBook = null; setDirty = false; loadErr = ''; actForm = null;
+  book = null; bookExists = false; drafts = {}; editBook = null; setDirty = false; loadErr = ''; actForm = null; bank = GC.bankOf(null);
   $('view').innerHTML = '<div class="loading">불러오는 중…</div>';
   const b = bid();
   try{
-    const [bs, ds] = await Promise.all([
+    const [bs, ds, ks] = await Promise.all([
       getDoc(doc(db, 'gradebooks', b)),
-      getDocs(query(collection(db, 'grade_drafts'), where('bookId', '==', b)))
+      getDocs(query(collection(db, 'grade_drafts'), where('bookId', '==', b))),
+      getDoc(doc(db, 'grade_drafts', GC.KW_BANK_ID)).catch(() => null)
     ]);
+    bank = GC.bankOf(ks && ks.exists() ? ks.data() : null);
     bookExists = bs.exists();
     book = normBook(bookExists ? bs.data() : {});
     ds.forEach(d => {
       const x = d.data();
-      x.scores = x.scores || {}; x.pub = x.pub || {}; x.sent = x.sent || {}; x.obs = x.obs || {}; x.acts = x.acts || {};
+      x.scores = x.scores || {}; x.pub = x.pub || {}; x.sent = x.sent || {}; x.obs = x.obs || {}; x.acts = x.acts || {}; x.kw = x.kw || {};
       drafts[String(x.classNum)] = x;
       Object.entries(x.names || {}).forEach(([e, n]) => { if(n && !names[e]) names[e] = n; });
     });
@@ -563,9 +591,9 @@ async function loadBook(){
 
 function ensureDraft(cn){
   cn = String(cn);
-  if(!drafts[cn]) drafts[cn] = { ...baseFields(cn), scores: {}, pub: {}, sent: {}, names: {}, obs: {}, acts: {} };
+  if(!drafts[cn]) drafts[cn] = { ...baseFields(cn), scores: {}, pub: {}, sent: {}, names: {}, obs: {}, acts: {}, kw: {} };
   const d = drafts[cn];
-  d.scores = d.scores || {}; d.pub = d.pub || {}; d.sent = d.sent || {}; d.obs = d.obs || {}; d.acts = d.acts || {};
+  d.scores = d.scores || {}; d.pub = d.pub || {}; d.sent = d.sent || {}; d.obs = d.obs || {}; d.acts = d.acts || {}; d.kw = d.kw || {};
   return d;
 }
 /* 한 학생의 한 평가 기록 — 이 반 문서 것, 없으면(반을 옮긴 학생) 같은 학기 다른 반 문서에서 찾는다 */
@@ -595,8 +623,14 @@ function setObs(cn, email, key, text){
     if(def){ d.acts[key] = { ...def }; Object.entries(def).forEach(([k, v]) => queueSave(cn, 'acts', [key, k], v)); }
   }
 }
+/* 🏷 한 학생의 총평 키워드 — 배열을 통째로 쓴다. 모두 끈 것도 [] 로 남긴다(다른 반 문서의 옛 선택이 다시 나오지 않게) */
+function setKw(cn, email, list){
+  const d = ensureDraft(cn);
+  d.kw[email] = list;
+  queueSave(cn, 'kw', [email], list);
+}
 /* 저장 대기 항목은 「어느 문서에 쓸지」(did·base)를 넣을 때 정해 둔다 — 저장 전에 학기를 바꿔도 엉뚱한 문서에 쓰지 않게.
-   field = 'scores' | 'obs' | 'acts', path = 그 아래 열쇠들 */
+   field = 'scores' | 'obs' | 'acts' | 'kw', path = 그 아래 열쇠들 */
 function queueSave(cn, field, path, val){
   const did = draftId(cn);
   pend.set([did, field, ...path].join('|'), { did, base: baseFields(cn), field, path, val });
@@ -673,6 +707,7 @@ function render(){
   <div class="tabs">
     <button class="tab ${tab === 'input' ? 'on' : ''}" data-act="tab" data-t="input">✏️ 점수 입력</button>
     <button class="tab ${tab === 'obs' ? 'on' : ''}" data-act="tab" data-t="obs">👀 관찰기록</button>
+    <button class="tab ${tab === 'kw' ? 'on' : ''}" data-act="tab" data-t="kw">🏷 총평 키워드</button>
     <button class="tab ${tab === 'summary' ? 'on' : ''}" data-act="tab" data-t="summary">📋 종합</button>
     <button class="tab ${tab === 'settings' ? 'on' : ''}" data-act="tab" data-t="settings">⚙️ 평가 설정</button>
   </div>`;
@@ -685,7 +720,7 @@ function render(){
 function renderTab(){
   const box = $('tab-body'); if(!box) return;
   if(tab === 'settings'){ box.innerHTML = settingsHtml(); return; }
-  if(tab !== 'obs' && !book.assessments.length){   // 👀 관찰기록은 평가 계획이 없어도 활동 기록을 적을 수 있다
+  if(tab !== 'obs' && tab !== 'kw' && !book.assessments.length){   // 👀 관찰기록·🏷 키워드는 평가 계획이 없어도 된다
     box.innerHTML = `<div class="empty-msg">${esc(GC.bookLabel(selYear, selGrade, selSem))} 평가 계획이 아직 없습니다.<br><br>
       ${role === 'base' ? '<button class="btn primary" data-act="tab" data-t="settings">⚙️ 평가 설정에서 만들기</button>' : '전체 권한 교사가 「⚙️ 평가 설정」에서 먼저 만들어야 합니다.'}</div>`;
     return;
@@ -714,6 +749,11 @@ function renderTab(){
     h += obsChipsHtml() + '<div id="sheet-box"></div>';
     box.innerHTML = h;
     renderObs();
+    fillNames(selCls);
+  } else if(tab === 'kw'){
+    h += kwBankHtml() + '<div id="sheet-box"></div>';
+    box.innerHTML = h;
+    renderKw();
     fillNames(selCls);
   } else {
     h += '<div id="sheet-box"></div>';
@@ -842,6 +882,132 @@ function csvObs(cn){
   const rows = [['번호', '아이디', '이름', ...kinds.map(k => k.name + (k.date ? `(${k.date})` : ''))]];
   classEmails(cn).forEach(e => rows.push([noOf(cn, e), GC.sid(e), names[e] || '', ...kinds.map(k => safe(obsOf(e, k.id, cn)))]));
   download(`관찰기록_${bid()}_${cn}반.csv`, GC.csv(rows));
+}
+
+/* ════════ 🏷 총평 키워드 (v3.0) ════════ */
+/* 세특 초안의 총평은 여기서 키워드를 켠 학생에게만 쓴다. 목록은 모든 학급·학기가 같이 쓰고, 학생별 선택은 학기·반 문서에 남는다. */
+const kwOf = e => GC.kwOf(drafts, e, selCls);
+const hasKw = (list, name) => list.some(x => GC.kwKey(x) === GC.kwKey(name));
+const obsListOf = e => GC.obsRecords(GC.studentReport(book, drafts, e, selCls));
+
+function kwBankHtml(){
+  return `<div class="as-card kw-card">
+    <div class="as-row"><b>키워드 목록</b><span class="mini">모든 학급·학기와 모든 교사가 함께 씁니다</span><span class="sp"></span>
+      <button class="btn sm" data-act="kwOpen">🌐 우수 사례에서 키워드 추출</button></div>
+    <div class="kw-bank">${bank.map(k => `<span class="kw-item" title="${esc(k.desc)}">${k.src === 'web' ? '🌐 ' : ''}${esc(k.name)}<button type="button" data-act="kwDel" data-k="${esc(k.name)}" title="목록에서 빼기" aria-label="${esc(k.name)} 목록에서 빼기">✕</button></span>`).join('') || '<span class="mini">키워드가 없습니다 — 아래에서 추가하세요</span>'}</div>
+    <div class="as-row"><input type="text" id="kw-name" maxlength="${GC.KW_NAME_MAX}" placeholder="새 키워드 (예: 시각화 능력)" style="width:190px">
+      <input type="text" id="kw-desc" maxlength="${GC.KW_DESC_MAX}" placeholder="어떤 모습인지 (선택 — AI 에 함께 보냅니다)" style="flex:1;min-width:200px">
+      <button class="btn primary sm" data-act="kwAdd">+ 추가</button></div>
+  </div><div id="kw-panel">${kwPanelHtml()}</div>`;
+}
+function kwPanelHtml(){
+  if(!kwp) return '';
+  const off = kwp.busy ? 'disabled' : '';
+  return `<div class="as-card kw-panel">
+    <div class="as-row"><b>🌐 우수 사례에서 키워드 추출</b><span class="sp"></span><button class="btn sm" data-act="kwClose">닫기</button></div>
+    <div class="as-row" style="margin-top:6px"><button class="btn primary sm" data-act="kwSearch" ${off}>🔎 온라인에서 찾아 추출</button><span class="mini">AI 가 웹에 공개된 수학 세특 우수 사례를 찾아 키워드만 뽑습니다</span></div>
+    <textarea id="kw-text" rows="4" maxlength="12000" placeholder="또는 직접 찾은 우수 사례 글을 여기에 붙여 넣으세요 (학생 이름은 지우고 — AI 에 보냅니다)">${esc(kwp.text)}</textarea>
+    <div class="as-row"><button class="btn sm" data-act="kwFromText" ${off}>📋 붙여 넣은 글에서 추출</button><span class="mini">${esc(kwp.msg)}</span></div>
+    ${kwp.found && kwp.found.length ? `<div class="kw-found">${kwp.found.map((k, i) => `<label class="as-row"><input type="checkbox" data-act="kwPick" data-i="${i}" ${k.on ? 'checked' : ''}> <b>${esc(k.name)}</b> <span class="mini">${esc(k.desc)}</span></label>`).join('')}</div>
+      <div class="as-row"><button class="btn primary sm" data-act="kwAddSel">선택한 키워드를 목록에 추가</button></div>` : ''}
+    ${kwp.sources.length ? `<div class="mini" style="margin-top:8px">참고한 곳: ${kwp.sources.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title || x.url)}</a>`).join(' · ')}</div>` : ''}
+  </div>`;
+}
+function drawKwPanel(){ const el = $('kw-panel'); if(el) el.innerHTML = kwPanelHtml(); }
+
+function kwCellHtml(e){
+  const on = kwOf(e);
+  const chip = (name, isOn, tip, extra) => `<button type="button" class="kw-chip${isOn ? ' on' : ''}${extra || ''}" data-act="kwTog" data-e="${esc(e)}" data-k="${esc(name)}" aria-pressed="${isOn ? 'true' : 'false'}" title="${esc(tip)}">${esc(name)}</button>`;
+  // 목록에서 뺀 키워드를 켜 둔 학생 — 점선으로 보여 끌 수 있게
+  const gone = on.filter(n => !bank.some(k => GC.kwKey(k.name) === GC.kwKey(n)));
+  return bank.map(k => chip(k.name, hasKw(on, k.name), k.desc)).join('') + gone.map(n => chip(n, true, '목록에서 뺀 키워드 — 눌러서 끄기', ' gone')).join('');
+}
+const kwCountText = () => { const em = classEmails(selCls); return `키워드를 켠 학생 ${em.filter(e => kwOf(e).length).length}/${em.length}명`; };
+function renderKw(){
+  const box = $('sheet-box'); if(!box) return;
+  const cn = selCls, emails = classEmails(cn);
+  if(!emails.length){ box.innerHTML = '<div class="empty-msg">이 학급에 등록된 학생이 없습니다.</div>'; return; }
+  let h = `<div class="act-bar"><b>${esc(cn)}반 총평 키워드</b><span class="act-info" id="kw-count">${kwCountText()}</span><span class="sp"></span>
+    <button class="btn sm" data-act="csvKw">⬇ CSV</button></div>`;
+  h += '<div class="sheet-wrap"><table class="sheet"><thead><tr><th>번호</th><th>아이디</th><th style="text-align:left">이름</th><th title="이 학생의 관찰기록 수 — 마우스를 올리면 내용">👀</th><th style="text-align:left">총평 키워드 (눌러서 켜고 끄기)</th></tr></thead><tbody>';
+  emails.forEach(e => {
+    const obs = obsListOf(e);
+    h += `<tr class="ob-row"><td class="no">${esc(noOf(cn, e))}</td><td class="sid">${esc(GC.sid(e))}</td><td class="nm" data-name="${esc(e)}">${esc(names[e] || '')}</td>
+      <td class="kw-obs" title="${esc(obs.map(r => r.title + ': ' + r.text).join('\n'))}">${obs.length ? obs.length + '건' : '—'}</td>
+      <td class="kw-td" data-kwcell="${esc(e)}">${kwCellHtml(e)}</td></tr>`;
+  });
+  h += `</tbody></table></div>
+    <div class="tip">💡 누르는 즉시 저장됩니다. <b>학생에게는 보이지 않습니다.</b> AI 세특 초안은 <b>키워드를 켠 학생에게만 총평</b>(메타인지·자기주도 학습·과제 집착력 …)을 씁니다 — 켜지 않은 학생의 초안에는 총평이 없습니다.
+    학습지는 누구나 틀린 문항을 고쳐 완료하므로, 그것만으로는 키워드를 주지 말고 눈에 띄는 학생에게만 켜 주세요. 한 학생에 ${GC.KW_MAX_PER_STUDENT}개까지.</div>`;
+  box.innerHTML = h;
+}
+function toggleKw(e, name){
+  const cur = kwOf(e), on = hasKw(cur, name);
+  if(!on && cur.length >= GC.KW_MAX_PER_STUDENT){ toast(`한 학생에 키워드는 ${GC.KW_MAX_PER_STUDENT}개까지입니다`); return; }
+  setKw(selCls, e, on ? cur.filter(x => GC.kwKey(x) !== GC.kwKey(name)) : cur.concat([name]));
+  const td = document.querySelector(`[data-kwcell="${CSS.escape(e)}"]`); if(td) td.innerHTML = kwCellHtml(e);
+  const c = $('kw-count'); if(c) c.textContent = kwCountText();
+}
+/* 목록 고치기 — 다른 교사가 그사이 고친 것을 지우지 않게 저장 직전에 다시 읽고 고친다 */
+async function editBank(fn){
+  const ref = doc(db, 'grade_drafts', GC.KW_BANK_ID);
+  try{
+    const snap = await getDoc(ref);
+    const next = GC.normBank(fn(GC.bankOf(snap.exists() ? snap.data() : null)));
+    await setDoc(ref, { bank: next, updatedAt: nowIso(), updatedBy: user.email });
+    bank = next;
+    return true;
+  }catch(e){ alert('키워드 목록 저장 실패: ' + e.message); return false; }
+}
+async function addKw(){
+  const name = GC.kwName(($('kw-name') || {}).value), desc = String(($('kw-desc') || {}).value || '').trim();
+  if(!name){ alert('키워드를 적어 주세요.'); return; }
+  if(hasKw(bank.map(k => k.name), name)){ toast('이미 있는 키워드입니다'); return; }
+  if(bank.length >= GC.KW_BANK_MAX){ alert(`키워드는 ${GC.KW_BANK_MAX}개까지입니다. 쓰지 않는 것을 먼저 빼 주세요.`); return; }
+  if(await editBank(b => b.concat([{ name, desc, src: 'teacher' }]))){ renderTab(); toast(`「${name}」 키워드를 추가했습니다`); const i = $('kw-name'); if(i) i.focus(); }
+}
+async function delKw(name){
+  const n = gradeClasses().reduce((s, x) => s + classEmails(x.cn).filter(e => hasKw(GC.kwOf(drafts, e, x.cn), name)).length, 0);
+  if(!confirm(`「${name}」을(를) 키워드 목록에서 뺄까요?` + (n ? `\n이번 학기에 켠 학생 ${n}명의 선택은 그대로 남습니다(학생 줄에서 눌러 끌 수 있습니다).` : ''))) return;
+  if(await editBank(b => b.filter(k => GC.kwKey(k.name) !== GC.kwKey(name)))) renderTab();
+}
+async function aiPost(body){
+  const res = await fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: AI_TOKEN, ...body }) });
+  const out = await res.json();
+  if(!out || !out.ok) throw new Error(out && out.error === 'unknown action'
+    ? 'AI 서버에 아직 이 기능이 없습니다 — AI기능 Apps Script 를 새 버전으로 배포해 주세요' : (out && out.error) || '서버 응답 오류');
+  return out;
+}
+async function extractKw(mode){
+  const p = kwp; if(!p || p.busy) return;
+  const text = p.text.trim();
+  if(mode === 'text' && text.length < 30){ alert('사례 글을 30자 이상 붙여 넣어 주세요.'); return; }
+  p.busy = true; p.found = null; p.sources = [];
+  p.msg = mode === 'search' ? '온라인에서 찾는 중… (1분쯤 걸릴 수 있습니다)' : '글에서 뽑는 중…';
+  drawKwPanel();
+  try{
+    const out = await aiPost({ action: 'setukKeywords', mode, text: mode === 'text' ? text.slice(0, 12000) : '', have: bank.map(k => k.name) });
+    p.found = GC.normBank((out.keywords || []).map(k => ({ name: k && k.name, desc: k && k.desc, src: 'web' })))
+      .filter(k => !hasKw(bank.map(x => x.name), k.name)).map(k => ({ ...k, on: false }));
+    p.sources = (out.sources || []).filter(x => x && /^https?:\/\//i.test(x.url || ''));
+    p.msg = !p.found.length ? '새 키워드를 찾지 못했습니다' : `${p.found.length}개를 찾았습니다 — 넣을 것을 고르세요`
+      + (mode === 'search' && !out.grounded ? ' (⚠️ 웹 검색 결과 없이 AI 가 아는 내용으로 제안한 것입니다)' : '');
+  }catch(e){ p.msg = '⚠️ ' + e.message + (mode === 'search' ? ' — 사례 글을 붙여 넣어 추출할 수도 있습니다' : ''); }
+  p.busy = false;
+  if(kwp === p) drawKwPanel();
+}
+async function addPicked(){
+  const picked = ((kwp && kwp.found) || []).filter(k => k.on);
+  if(!picked.length){ toast('넣을 키워드를 골라 주세요'); return; }
+  if(!(await editBank(b => b.concat(picked.map(k => ({ name: k.name, desc: k.desc, src: 'web' })))))) return;
+  kwp.found = kwp.found.filter(k => !hasKw(bank.map(x => x.name), k.name));
+  kwp.msg = `${picked.length}개를 목록에 넣었습니다`;
+  renderTab();
+}
+function csvKw(cn){
+  const rows = [['번호', '아이디', '이름', '총평 키워드']];
+  classEmails(cn).forEach(e => rows.push([noOf(cn, e), GC.sid(e), names[e] || '', GC.kwOf(drafts, e, cn).join(', ')]));
+  download(`총평키워드_${bid()}_${cn}반.csv`, GC.csv(rows));
 }
 
 /* ── ✏️ 점수 입력 표 ── */
@@ -1136,6 +1302,15 @@ view.addEventListener('click', async ev => {
   if(act === 'actSave'){ await saveAct(); return; }
   if(act === 'actDel'){ await deleteAct(); return; }
   if(act === 'csvObs'){ csvObs(selCls); return; }
+  if(act === 'kwTog'){ toggleKw(t.dataset.e, t.dataset.k); return; }
+  if(act === 'kwOpen'){ kwp = kwp || { text: '', busy: false, msg: '', found: null, sources: [] }; drawKwPanel(); return; }
+  if(act === 'kwClose'){ kwp = null; drawKwPanel(); return; }
+  if(act === 'kwSearch'){ await extractKw('search'); return; }
+  if(act === 'kwFromText'){ await extractKw('text'); return; }
+  if(act === 'kwAddSel'){ await addPicked(); return; }
+  if(act === 'kwAdd'){ await addKw(); return; }
+  if(act === 'kwDel'){ await delKw(t.dataset.k); return; }
+  if(act === 'csvKw'){ csvKw(selCls); return; }
   if(act === 'nums'){ openNums(selCls); return; }
   if(act === 'as'){ await flushNow(); selAid = t.dataset.aid; saveSel(); renderTab(); return; }
   if(['tmpl', 'addExam', 'addPerf', 'aUp', 'aDown', 'aDel', 'iAdd', 'iDel'].includes(act)){ settingsAct(act, t); return; }
@@ -1153,6 +1328,7 @@ view.addEventListener('change', async ev => {
   const t = ev.target;
   if(t.classList.contains('sc')){ commitCell(t); return; }
   const act = t.dataset.act;
+  if(act === 'kwPick'){ const k = kwp && kwp.found && kwp.found[Number(t.dataset.i)]; if(k) k.on = t.checked; return; }
   if(act === 'abs'){ const a = curA(); if(!a) return; setCell(selCls, t.dataset.e, a.id, '_abs', t.checked ? true : null); refreshRow(t.dataset.e); refreshFoot(); return; }
   if(act === 'selYear' || act === 'selGrade' || act === 'selSem'){
     if(tab === 'settings' && setDirty && !confirm('저장하지 않은 평가 설정이 있습니다. 버리고 넘어갈까요?')){ render(); return; }
@@ -1169,11 +1345,13 @@ view.addEventListener('input', ev => {
   const t = ev.target;
   if(t.classList.contains('sc')){ liveCheck(t); return; }
   if(t.classList.contains('ob')){ onObsInput(t); return; }
+  if(t.id === 'kw-text'){ if(kwp) kwp.text = t.value; return; }
   if(t.dataset.f && t.tagName !== 'SELECT' && t.type !== 'checkbox') onSettingInput(t);
 });
 view.addEventListener('keydown', ev => {
   const t = ev.target;
   if(t.id === 'act-name' && ev.key === 'Enter' && !ev.isComposing){ ev.preventDefault(); saveAct(); return; }
+  if((t.id === 'kw-name' || t.id === 'kw-desc') && ev.key === 'Enter' && !ev.isComposing){ ev.preventDefault(); addKw(); return; }
   if(!t.classList || !t.classList.contains('sc')) return;
   let dr = 0;
   if(ev.key === 'Enter') dr = ev.shiftKey ? -1 : 1;

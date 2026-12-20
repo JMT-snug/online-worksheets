@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="6.5">
+<meta name="app-version" content="7.0">
 <script src="site-nav.js?v=1.0"></script>
 <script src="access.js?v=1.0"></script>
 <title>AI 분석실 · 수학 학습지+</title>
@@ -76,6 +76,9 @@ select:focus,input:focus{outline:none;border-color:var(--accent)}
 .setuk-cnt{font-size:12px;font-weight:600}
 .setuk-cnt.over{color:var(--red)}
 .setuk-lint{margin:6px 0 0 18px;font-size:12px;color:#92400e}
+.setuk-comp{font-size:12px;color:#4c1d95;background:#f5f3ff;border-radius:6px;padding:6px 9px;margin-bottom:8px;line-height:1.6}
+.setuk-comp.old{color:#92400e;background:#fef3c7}
+.gr-kw{background:#ede9fe;color:#5b21b6;margin:2px 3px 0 0}
 .setuk-pair.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
 @media (max-width:760px){.setuk-pair.two{grid-template-columns:1fr}}
 .setuk-ai{border:1.5px dashed #c4b5fd;border-radius:8px;padding:8px 10px;background:#faf8ff}
@@ -176,7 +179,7 @@ tr.in-grp td:nth-child(2){padding-left:34px}
 
 <script src="grading.js?v=17.0"></script>
 <script src="ai-lab.js?v=2.0"></script>
-<script src="grade-calc.js?v=1.0"></script>
+<script src="grade-calc.js?v=1.1"></script>
 <script type="module">
 /* ══════════════════════════════════════════════════════════════════
    🤖 AI 분석실 (ai.html, 2026-09-29) — AI 로 하는 분석을 한곳에 모은 교사 전용 화면
@@ -201,6 +204,9 @@ tr.in-grp td:nth-child(2){padding-left:34px}
                         창 윗줄·↩ 버튼을 바로 바꾼다 — 메모리의 글로 다시 그릴 뿐 Firestore 를 다시 읽지 않는다.
                         (v6.4, 2026-12-19) 화면·CSV 의 저장 시각과 날짜를 한국 시간으로 보인다(그 전에는 UTC 글자를 그대로 잘라 9시간 이르게 보였다).
                         (v6.5, 2026-12-19) 목록의 「최근 풀이」와 시간 흐름의 날짜도 한국 날짜로 (kstDates — 공용 ai-lab.js 는 안 고침).
+                        (v7.0, 2026-12-20 교사 요청 「초안 작성 규칙」) 초안을 ① 개별 기록(📒 관찰기록·메모) → ② 단원별 분석 → ③ 총평 순서로 만든다.
+                        ② 는 그 단원 첫 시도 정답률이 같은 학년 상위 20% 안인 학생만, ③ 은 성적 화면에서 🏷 총평 키워드를 켠 학생만 —
+                        학습지는 누구나 오답을 고쳐 완료하므로 「오류 분석·자기주도」가 모든 학생에게 붙던 것을 막는다. 근거가 없으면 초안을 비운다.
      ④ 🔁 복습 출제 (v3.0, 2026-10-16) — 학생 index 가 🔁 단원 복습 문항을 고를 때 쓰는 가중치와 학급 문항 통계(config/reviewPick).
                         AI 를 부르지 않는다. 통계는 마스터 교사가 이 화면을 열 때 전 학생 기록으로 다시 세어, 바뀌었으면 저장한다(ai-lab.js rpClassStats).
    예전에 edit(🕳 예상 오답)과 teacher(📊 빈출 오답 분석 · 🤖 AI 학습 분석)에 흩어져 있던 것을 옮겨 왔다(edit v5.0 · teacher v6.0).
@@ -235,6 +241,9 @@ const TEACHER_EMAILS = [MASTER_EMAIL];      // 교사 계정 — config/teachers
 const fbApp=initializeApp(FB), auth=getAuth(fbApp), db=getFirestore(fbApp);
 let tUser=null, scopedTeacher=false, scopeEmails=null, classes={};
 let WORKSHEETS=[], UNITS=[], UNIT_MAP={}, allData={};
+let popData={};                    // 담당 학급으로 거르기 전의 전 학생 기록 — 단원 첫 시도 정답률의 학년 순위(세특 ②)에만 쓴다 (v7.0)
+let yearGradeP=null, kwBankP=null; // 지금 학년도 학생 → 학년 · 🏷 총평 키워드 목록 (필요할 때 한 번 읽는다)
+const setukKwUi={};                // 상세 창에 보인 학생 키워드 {uid:[이름]} — 편집칸 점검에 쓴다
 let customSubs=[], TAX=buildTaxonomy([]), CLASS_AVG={};
 let savedStu={}, savedStuLoaded=false;         // savedStu[email][key] = teacher_ai 문서
 let setukPool=[];   // ✍️ 목록 밖 학생(지난 학년도 등)의 teacher_ai 중 고친 세특이 있는 것 [{uid, rec}] (v5.0)
@@ -390,7 +399,7 @@ function setukSimText(list, max=3){
 /** 기재요령에 비춰 확인할 것 목록 — 금지라고 단정하지 않고 「확인」을 권한다. name: 학생 이름(있으면 이름이 들어갔는지 본다)
     idx·self (v5.0, 선택): 다른 학생 세특 색인과 이 학생 — 주면 같은 구절도 본다
     sim (v6.2, 선택): setukSimIndex 로 만든 색인 — 주면 글 전체가 비슷한 학생도 본다 */
-function setukLint(t, name, idx, self, sim){
+function setukLint(t, name, idx, self, sim, opt){
   const text=String(t??'').replace(/\r\n/g,'\n'), out=[];
   if(!text.trim()) return out;
   const bytes=setukBytes(text);
@@ -416,6 +425,11 @@ function setukLint(t, name, idx, self, sim){
   const ov=setukOverlap(text, idx, self);
   if(ov.length) out.push(`다른 학생 세특과 같은 구절 — 「${ov[0].text}」 (${ov[0].n}명)${ov.length>1?` 외 ${ov.length-1}곳`:''}`);
   const sm=setukSimilar(text, sim, self);   // v6.2 — 글 전체 비교
+  // v7.0 — 키워드가 없는 학생(opt.kw 가 빈 배열)의 글에 오답 수정·자기주도 서술이 있으면 알려 준다. 키워드를 모르면(undefined) 안 본다
+  if(opt && Array.isArray(opt.kw) && !opt.kw.length){
+    const m=text.match(SETUK_KW_ONLY);
+    if(m) out.push(`「${m[0]}」 — 오답 수정·자기주도 같은 서술은 🏷 총평 키워드를 준 학생에게만 (관찰기록에 적은 사실이면 그대로 두어도 됩니다)`);
+  }
   if(sm.length) out.push(`다른 학생 세특과 비슷한 글 — ${setukSimText(sm,5)} (글 전체를 견준 글자 조각 겹침 ${SETUK_SIM_MIN}% 이상만 표시 — 같은 뜻을 다른 말로 고쳐 쓴 글은 잡지 못함)`);
   return out;
 }
@@ -489,6 +503,54 @@ function setukLenText(p){
   return `${p.bytes.toLocaleString()}Byte — 기본 ${p.base.toLocaleString()}Byte에서 ${sign(p.adj)}% (${parts.join(' · ')})`
     +(want>SETUK_MAX_BYTES+5?' · 한도 1,500Byte':want<445?' · 최소 450Byte':'');
 }
+/* ── v7.0 초안 작성 규칙 (2026-12-20 교사 요청) ── ① 개별 기록 ② 단원별 분석(첫 시도 정답률 상위 20% 단원만) ③ 총평(🏷 키워드를 준 학생만) */
+const SETUK_RULES=2;                                   // Apps Script 가 같은 번호(setukRules)를 돌려줘야 새 규칙이 반영된 것
+const SETUK_UNIT={ top:0.2, minPeers:5, cover:0.5, max:3, hardMax:4 };
+const SETUK_KW_ONLY=/오답|오류를|바로잡|스스로\s?(?:고치|고쳐|점검|수정)|다시\s?(?:풀|도전)|자기\s?주도|메타\s?인지|과제\s?집착|끈기|포기하지/;
+/** 한 단원에서 uid 의 첫 시도 정답률 순위. pop = 견줄 학생들, wsList = 단원의 일반 학습지, statOf(u, ws) → {first,total} | null(안 풂).
+    · 견주는 학습지 = 푼 학생의 절반 이상이 푼 것(없으면 누구든 푼 것) · 그 가운데 절반 이상을 푼 학생끼리 견준다
+    · 상위 20% = 중간석차 백분율(동점은 가운데 석차) ≤ 0.2 · 견줄 학생이 5명 미만이면 뽑지 않는다
+    → null(이 학생은 안 풂) | { top, rate(%), rank, ties, peers, pct, mine:[푼 학습지] } */
+function setukUnitRank(uid, pop, wsList, statOf){
+  const stats=new Map();
+  (pop||[]).forEach(u=>{ const m=[]; wsList.forEach((ws,i)=>{ const s=statOf(u,ws); if(s && s.total>0) m.push([i,s]); }); if(m.length) stats.set(u,m); });
+  if(!stats.has(uid)) return null;
+  const cnt=wsList.map(()=>0); stats.forEach(m=>m.forEach(([i])=>cnt[i]++));
+  const pick=f=>new Set(cnt.map((c,i)=>f(c)?i:-1).filter(i=>i>=0));
+  let common=pick(c=>c*2>=stats.size); if(!common.size) common=pick(c=>c>0);
+  const need=Math.ceil(common.size*SETUK_UNIT.cover), rows=[];
+  stats.forEach((m,u)=>{ const x=m.filter(([i])=>common.has(i)); if(!x.length || x.length<need) return;
+    rows.push({ u, rate:x.reduce((n,[,v])=>n+v.first,0)/x.reduce((n,[,v])=>n+v.total,0), mine:x.map(([i])=>wsList[i]) }); });
+  const me=rows.find(r=>r.u===uid);
+  if(!me) return { top:false, rate:null, rank:0, ties:0, peers:rows.length, pct:1, mine:[] };
+  const E=1e-9, above=rows.filter(r=>r.rate>me.rate+E).length, ties=rows.filter(r=>Math.abs(r.rate-me.rate)<=E).length;
+  const pct=(above+(ties+1)/2)/rows.length;
+  return { top: rows.length>=SETUK_UNIT.minPeers && me.rate>0 && pct<=SETUK_UNIT.top+E,
+    rate:Math.round(me.rate*100), rank:above+1, ties, peers:rows.length, pct, mine:me.mine };
+}
+/** 이 학생이 첫 시도에 맞힌 문항 가운데 학년 첫 시도 정답률이 낮은(어려운) 것부터 — 단원 분석의 근거.
+    stateOf(u, ws, q) → 'first'|'recovered'|'wrong'|… | null(안 풂), textOf(q) → 문제 글 */
+function setukHardSolved(uid, pop, wsList, stateOf, textOf){
+  const out=[];
+  wsList.forEach(ws=>(ws.questions||[]).forEach(q=>{
+    if(q.type==='link' || stateOf(uid,ws,q)!=='first') return;
+    const text=textOf(q); if(!text) return;
+    let n=0, f=0;
+    (pop||[]).forEach(u=>{ const st=stateOf(u,ws,q); if(st==='first'||st==='recovered'||st==='wrong'){ n++; if(st==='first') f++; } });
+    out.push({ qText:text, popRate:n?Math.round(f/n*100):null });
+  }));
+  return out.sort((a,b)=>(a.popRate??101)-(b.popRate??101)).slice(0,SETUK_UNIT.hardMax);
+}
+/** 키워드를 준 학생에게만 보내는 뒷받침 기록 — worksheets = studentAiWorksheets 결과 */
+function setukKwEvidence(worksheets, periods, avgDiff){
+  const list=worksheets||[];
+  const rec=list.flatMap(w=>(w.recoveredItems||[]).map(x=>({ title:w.title||'', qText:String(x.qText||'').slice(0,120), wrongCount:Number(x.wrongCount)||1 })));
+  return { worksheets:list.length, done:list.filter(w=>w.done===true).length, recovered:rec.length,
+    persisted:rec.filter(x=>x.wrongCount>=2).sort((a,b)=>b.wrongCount-a.wrongCount).slice(0,4),
+    avgDiff:avgDiff??null, periods:(periods||[]).slice(-6).map(p=>({ period:p.period, n:p.n, avgDiff:p.avgDiff })) };
+}
+/** 두 키워드 묶음이 같은가 (순서 무관) */
+const setukSameKw=(a,b)=>JSON.stringify([...(a||[])].sort())===JSON.stringify([...(b||[])].sort());
 /* SETUK-LIB-END */
 /* 📝 세특 참고 초안 설정 (v3.9 · v4.1 분량은 Byte) — 이 컴퓨터에만 기억한다(localStorage). 관찰 메모는 학생별로 Firestore teacher_ai 문서에(학생은 못 읽음) */
 const SETUK=(()=>{ try{ const o=JSON.parse(localStorage.getItem('aiSetuk')||'{}'); return { on:o.on===true, bytes:setukPrefBytes(o), style:o.style!==false, auto:o.auto!==false }; }catch(e){ return { on:false, bytes:900, style:true, auto:true }; } })();   // style(v5.0): ✍️ 고친 글 문체 참고, 기본 켬
@@ -542,7 +604,7 @@ function setukLenOf(uid, g){
   return setukLenPlan(SETUK.bytes, { list, size:mates.length, ach:g?.report?.est||'' });
 }
 const saveSetukPref=()=>{ try{ localStorage.setItem('aiSetuk', JSON.stringify(SETUK)); }catch(e){} };
-let setukOldServerWarned=false, obsOldServerWarned=false;
+let setukOldServerWarned=false, obsOldServerWarned=false, setukOldRulesWarned=false;
 const OPT={ pred:'missing', freq:'fresh' };
 let classifyResult=null;   // { mode:'review' 이면 🔎 검토 결과, 아니면 🤖 재분류(기타·미분류) 결과 }
 let RP=null;               // config/reviewPick — { weights, weightsAt, weightsBy, stats, statsAt, statsBy, statsStudents } (🔁 복습 출제, v3.0)
@@ -603,11 +665,12 @@ async function loadAll(){
     }
   }catch(e){ console.warn('[학급 로드 실패]',e.message); if(scopedTeacher) scopeEmails=new Set(); }
   // 학생 기록 (records 만 — 문항별 오답이 있는 새 구조)
-  allData={};
+  allData={}; popData={}; yearGradeP=null;
   const snap=await getDocs(collectionGroup(db,'worksheets'));
   snap.forEach(d=>{
     const [col,uid,,wsId]=d.ref.path.split('/');
     if(col!=='records' || TEACHER_EMAILS.includes(uid)) return;
+    (popData[uid]||(popData[uid]={}))[wsId]=d.data();   // 담당 교사도 학년 순위는 학년 전체로 견준다
     if(scopeEmails && !scopeEmails.has(String(uid).toLowerCase())) return;
     (allData[uid]||(allData[uid]={}))[wsId]=d.data();
   });
@@ -662,19 +725,65 @@ function loadGradeSem(sem, force){
 async function gradeReportOf(uid, sem){
   const data=await loadGradeSem(sem);
   const email=String(uid).toLowerCase();
-  const has=b=>Object.values(b.drafts).some(d=>(d.scores&&d.scores[email])||(d.obs&&d.obs[email]));
+  const has=b=>Object.values(b.drafts).some(d=>(d.scores&&d.scores[email])||(d.obs&&d.obs[email])||(d.kw&&d.kw[email]));
   const cls=stuClassOf(uid);
   const grade=parseInt(cls.grade,10)||0;
   const ofCls=cls.key && Number(cls.year)===data.year && grade ? GradeCalc.bookId(data.year, grade, sem) : '';
   const bookId=(ofCls && data.books[ofCls] && has(data.books[ofCls])) ? ofCls : (Object.keys(data.books).find(k=>has(data.books[k])) || ofCls);
-  if(!bookId) return { sem, year:data.year, grade:0, cn:'', report:null };
+  if(!bookId) return { sem, year:data.year, grade:0, cn:'', report:null, kw:[] };
   const entry=data.books[bookId] || (data.books[bookId]={ grade, drafts:{}, book:null });
   if(!entry.book){ const s=await getDoc(doc(db,'gradebooks',bookId)); entry.book=GradeCalc.normBook(s.exists()?s.data():{}); }
   // 반 — 지금 학급이 이 책의 학년이면 그 반, 아니면 이 학생 기록이 있는 문서 가운데 가장 최근 것
   let cn=bookId===ofCls ? String(cls.num) : '';
-  if(!cn) cn=Object.keys(entry.drafts).filter(k=>{ const d=entry.drafts[k]; return (d.scores&&d.scores[email])||(d.obs&&d.obs[email]); })
+  if(!cn) cn=Object.keys(entry.drafts).filter(k=>{ const d=entry.drafts[k]; return (d.scores&&d.scores[email])||(d.obs&&d.obs[email])||(d.kw&&d.kw[email]); })
     .sort((a,b)=>String(entry.drafts[b].updatedAt||'').localeCompare(String(entry.drafts[a].updatedAt||'')))[0]||'';
-  return { sem, year:data.year, grade:entry.grade||grade, cn, report:GradeCalc.studentReport(entry.book, entry.drafts, email, cn) };
+  return { sem, year:data.year, grade:entry.grade||grade, cn, report:GradeCalc.studentReport(entry.book, entry.drafts, email, cn), kw:GradeCalc.kwOf(entry.drafts, email, cn) };
+}
+
+/* ── v7.0 세특 ② 단원 순위 · ③ 총평 키워드 ── */
+/** 지금 학년도 학급(모든 교사)의 학생 → 학년. 못 읽으면 빈 Map (그러면 그 단원을 푼 학생 전체와 견준다) */
+function loadYearGrades(){
+  return yearGradeP || (yearGradeP=getDocs(collection(db,'teacher_data')).then(s=>{
+    const m=new Map();
+    s.forEach(d=>Object.values(d.data().classes||{}).forEach(c=>{ if(c && Access.isCurrentClass(c)) (c.students||[]).forEach(e=>m.set(String(e).toLowerCase(), String(c.grade??''))); }));
+    return m;
+  }).catch(e=>{ yearGradeP=null; console.warn('[학년 명단 읽기 실패 — 단원을 푼 학생 전체와 견줍니다]', e.message); return new Map(); }));
+}
+function loadKwBank(){
+  return kwBankP || (kwBankP=getDoc(doc(db,'grade_drafts',GradeCalc.KW_BANK_ID))
+    .then(s=>GradeCalc.bankOf(s.exists()?s.data():null))
+    .catch(e=>{ kwBankP=null; console.warn('[키워드 목록 읽기 실패 — 설명 없이 보냅니다]', e.message); return GradeCalc.bankOf(null); }));
+}
+/** 이 학생이 첫 시도 정답률 상위 20% 안에 든 단원 — 순위 높은 순 [{title, rate, rank, peers, worksheets, solved}] */
+async function setukUnitsOf(uid){
+  const grades=await loadYearGrades();
+  const g=grades.get(uid.toLowerCase()) || stuClassOf(uid).grade || '';
+  const pop=Object.keys(popData).filter(u=>u===uid || !g || !grades.size || grades.get(u.toLowerCase())===g);
+  const cache=new Map();
+  const recOf=(u,ws)=>{ const k=u+'|'+ws.id; if(!cache.has(k)) cache.set(k, adjustRecord(ws, popData[u]?.[ws.id])); return cache.get(k); };
+  const statOf=(u,ws)=>{ const r=recOf(u,ws); if(!r?.perQuestion) return null;
+    const st=recordHistoryStats(ws.questions, r.perQuestion); return st.total && st.unanswered<st.total ? { first:st.first, total:st.total } : null; };
+  const stateOf=(u,ws,q)=>{ const v=recOf(u,ws)?.perQuestion?.[q.id]; return v?questionHistory(q,v).status:null; };
+  const out=[];
+  UNITS.filter(u=>(F.scope!=='unit' || u.id===F.scopeUnit) && (!g || !gradeOfUnit(u) || gradeOfUnit(u)===g)).forEach(u=>{
+    const wsList=WORKSHEETS.filter(ws=>isRegular(ws) && ws.unitId===u.id);
+    const r=wsList.length ? setukUnitRank(uid, pop, wsList, statOf) : null;
+    if(r && r.top) out.push({ unitId:u.id, title:u.title||u.id, rate:r.rate, rank:r.rank, peers:r.peers, pct:r.pct, mine:r.mine });
+  });
+  out.sort((a,b)=>a.pct-b.pct || b.rate-a.rate);
+  return out.map(({mine,...u},i)=>i>=SETUK_UNIT.max ? u : { ...u,
+    worksheets:mine.map(ws=>ws.title||ws.id).slice(0,8),
+    solved:setukHardSolved(uid, pop, mine, stateOf, q=>String(plainText(q.text,150)||'').trim()) });
+}
+/** AI 에 보낼 ②·③ 재료. 순위·정답률 수치는 화면에만 쓰고 AI 에는 단원·학습지·해결한 문항만 보낸다 */
+async function setukPartsOf(uid, gr, { worksheets, timeline, summary }){
+  const top=(await setukUnitsOf(uid)).slice(0, SETUK_UNIT.max);
+  const names=gr?.kw||[];
+  const keywords=names.length?GradeCalc.kwWithDesc(names, await loadKwBank()):[];
+  return {
+    units:top.map(u=>({ title:u.title, worksheets:u.worksheets, solved:u.solved })),
+    ranks:top.map(u=>({ title:u.title, rate:u.rate, rank:u.rank, peers:u.peers })),
+    keywords, evidence:keywords.length?setukKwEvidence(worksheets, timeline.periods, summary.avgDiff):null };
 }
 /** 초안에 반영된 관찰기록과 지금 것이 같은지 */
 function obsNoteHtml(rec, g){
@@ -688,6 +797,17 @@ function obsNoteHtml(rec, g){
   if(used && used.n) return `<div class="gr-note">👀 이 초안은 ${used.sem}학기 관찰기록 ${used.n}건으로 만들었습니다</div>`;
   return cur.length?`<div class="gr-note warnx">👀 관찰기록 ${cur.length}건 — 이 초안에는 아직 반영되지 않았습니다(새로 분석하면 반영)</div>`:'';
 }
+/** v7.0 — 초안의 ②·③ 이 무엇으로 만들어지는지 (작성칸 옆) */
+function setukBasisHtml(uid, g){
+  const kw=g.kw||[]; setukKwUi[uid]=kw;
+  const link=`grades.html?tab=kw&g=${g.grade||''}&s=${g.sem}&c=${encodeURIComponent(g.cn||'')}`;
+  let h=`<div class="gr-row"><div class="gr-line"><b>🏷 총평 키워드</b><a class="gr-sc" href="${link}" target="_blank" rel="noopener">정하기</a></div>
+    <div>${kw.length?kw.map(k=>`<span class="badge gr-kw">${esc(k)}</span>`).join(''):'<span class="muted">없음 — 총평을 쓰지 않습니다</span>'}</div></div>`;
+  if(g.units) h+=`<div class="gr-row"><div class="gr-line"><b>📐 단원별 분석</b><span class="muted gr-sc">첫 시도 상위 20%</span></div>${g.units.length
+    ? g.units.map((u,i)=>`<div>${esc(u.title)} <span class="muted">첫 시도 ${u.rate}% · ${u.peers}명 중 ${u.rank}위${i>=SETUK_UNIT.max?' · 초안에는 높은 '+SETUK_UNIT.max+'개만':''}</span></div>`).join('')
+    : '<div class="muted">해당 단원 없음 — 단원별 분석을 쓰지 않습니다</div>'}</div>`;
+  return h;
+}
 /** 작성칸 옆 「📒 성적·관찰기록」 */
 function gradePanelHtml(uid, g, rec){
   const head=`<div class="gr-head"><b>📒 성적·관찰기록</b>
@@ -697,7 +817,10 @@ function gradePanelHtml(uid, g, rec){
   const link=`<div style="margin-top:8px"><a href="grades.html?tab=obs&g=${g.grade||''}&s=${g.sem}&c=${encodeURIComponent(g.cn)}" target="_blank" rel="noopener">✏️ 성적 화면에서 관찰기록 적기</a></div>`;
   const r=g.report;
   const rows=(r?.rows||[]).filter(x=>x.filled||x.absent||x.obs);
-  if(!r || (!rows.length && !r.acts.length)) return head+`<div class="muted">${g.sem}학기에 입력된 점수·관찰기록이 없습니다.</div>`+link;
+  const kwChanged=rec?.setukUse && rec.setukUse.sem===g.sem && !setukSameKw(rec.setukUse.kw, g.kw)
+    ? '<div class="gr-note warnx">⚠️ 초안을 만든 뒤 총평 키워드가 바뀌었습니다 — 새로 분석하면 반영됩니다</div>' : '';
+  const basis=kwChanged+setukBasisHtml(uid, g);
+  if(!r || (!rows.length && !r.acts.length)) return head+basis+`<div class="muted">${g.sem}학기에 입력된 점수·관찰기록이 없습니다.</div>`+link;
   const f=GradeCalc.fmt;
   const rowHtml=x=>{
     const sc=x.complete?`${f(x.total)} / ${f(x.max)}${x.absent?' <span class="muted">(결시·인정점)</span>':''}`
@@ -709,7 +832,7 @@ function gradePanelHtml(uid, g, rec){
   const w=r.total;
   const total=w.done?`<div class="gr-row gr-line"><b>환산 총점</b><span class="gr-sc">${f(r.rounded,1)} · 성취도 ${esc(r.ach)}</span></div>`
     : w.used>0?`<div class="gr-row gr-line"><b>환산 총점</b><span class="gr-sc">${f(w.score,1)} <span class="muted">(반영 ${f(w.used)}% 까지)</span></span></div>`:'';
-  return head+obsNoteHtml(rec, g)+rows.map(rowHtml).join('')+total
+  return head+obsNoteHtml(rec, g)+basis+rows.map(rowHtml).join('')+total
     +r.acts.map(x=>`<div class="gr-row"><div class="gr-line"><span class="badge gr-act">활동</span><b>${esc(x.name)}</b><span class="muted">${esc(x.date)}</span></div><div class="gr-obs">${esc(x.text)}</div></div>`).join('')
     +link+'<div class="muted" style="margin-top:6px">점수는 입력된 값(공개 전 포함)입니다. AI 에는 관찰기록만 보내고 점수는 보내지 않습니다.</div>';
 }
@@ -1251,6 +1374,7 @@ async function renderStu(){
         <label style="display:inline-flex;align-items:center;gap:5px" title="기본 분량에서 학생마다 늘이고 줄입니다 — 학급이 대부분 마친 학습지 가운데 미완료가 많으면 최대 −10% · 학급(중간값)보다 1주일 이상 늦게 끝낸 학습지가 많으면 최대 −10% · 첫 시도 정답률이 학급 평균보다 낮으면 최대 −10% · 성취도 A +10% / B +5% / C 0 / D −5% / E −10%. 학생 이름을 누르면 그 학생의 계산이 보입니다"><input type="checkbox" ${SETUK.auto?'checked':''} ${SETUK.on?'':'disabled'} onchange="setSetuk('auto',this.checked)"> 📏 학생별 분량 조절 <span class="muted">(−40% ~ +10%)</span></label>
         <label style="display:inline-flex;align-items:center;gap:5px" title="📒 성적 화면의 어느 학기 성적·관찰기록을 초안에 반영할지">📒 성적·관찰기록 <select onchange="setGradeSem('',this.value)" ${SETUK.on?'':'disabled'}>${[1,2].map(n=>`<option value="${n}" ${GSEM===n?'selected':''}>${n}학기</option>`).join('')}</select></label>
         <label style="display:inline-flex;align-items:center;gap:5px" title="💾 고친 글 저장한 세특(선생님 것) 가운데 최근 3개를 「문체만 참고하고 내용은 가져오지 말라」는 지시와 함께 AI 에 보냅니다"><input type="checkbox" ${SETUK.style?'checked':''} ${SETUK.on?'':'disabled'} onchange="setSetuk('style',this.checked)"> ✍️ 내가 고친 세특 문체 참고 <span class="muted">(${(()=>{ const n=setukStyleExamples(setukStyleSource(), tUser.email, null, Infinity).length; return n?`고친 글 ${n}개 · 최근 ${Math.min(n,3)}개를 보냄`:'아직 고친 글 없음 — 💾 저장한 것부터 씀'; })()})</span></label>
+        <span class="muted" style="flex-basis:100%">✏️ 초안 작성 규칙: <b>① 개별 기록</b>(📒 관찰기록·메모) → <b>② 단원별 분석</b>(그 단원 첫 시도 정답률이 학년 상위 20% 인 학생만) → <b>③ 총평</b>(<a href="grades.html?tab=kw" target="_blank" rel="noopener">🏷 총평 키워드</a>를 켠 학생만). 셋 다 없는 학생은 초안을 비웁니다.</span>
         <span class="muted">2026 기재요령(중학교) 과목별 세특 한도 1,500Byte · 나이스 기준 한글 3Byte, 띄어쓰기·영문·숫자 1Byte — 선생님 관찰 내용을 더할 자리를 남기려면 짧게</span>
         <button class="btn" style="margin-left:auto" onclick="exportSetukCsv()" title="선택한 학생(없으면 목록 전체)의 세특 초안 — 선생님이 고친 글이 있으면 그것">📥 세특 초안 CSV</button>
       </div>
@@ -1291,8 +1415,8 @@ window.setGradeSem=async(uid, v)=>{
   GSEM=Number(v)===1?1:2;
   if(!uid){ render(); return; }
   const box=$('sd-grades'); if(box) box.innerHTML='<div class="muted">불러오는 중…</div>';
-  let g;
-  try{ await loadGradeSem(GSEM, true); g=await gradeReportOf(uid, GSEM); }catch(e){ g={ sem:GSEM, error:e.message }; }
+  let g; kwBankP=null;
+  try{ await loadGradeSem(GSEM, true); g=await gradeReportOf(uid, GSEM); g.units=await setukUnitsOf(uid); }catch(e){ g={ sem:GSEM, error:e.message }; }
   const now=$('sd-grades'); if(!now || now.dataset.uid!==uid) return;
   now.innerHTML=gradePanelHtml(uid, g, savedStu[uid]?.[stuAiKey(F.scope,F.scopeUnit)]||null);
   const lenBox=$('sd-setuk-len'); if(lenBox && SETUK.on && SETUK.auto) lenBox.textContent='📏 다음 분석 분량 '+setukLenText(setukLenOf(uid, g));
@@ -1330,6 +1454,9 @@ async function runStudent(uid, noteOverride){
   // 📏 학생별 분량 (v6.0) — 성적은 분량 계산에만 쓰고 AI 에는 목표 Byte 만 간다
   let bytes=SETUK.bytes;
   if(SETUK.on && SETUK.auto){ await loadGradingIdx(); bytes=setukLenOf(uid, gr).bytes; }
+  // v7.0 — ② 상위 20% 단원 · ③ 총평 키워드
+  const parts=SETUK.on?await setukPartsOf(uid, gr, { worksheets, timeline:tl, summary:sm }):null;
+  const noteText=String((noteOverride!=null?noteOverride:savedStu[uid]?.[key]?.setukNote)||'').trim();
   // 시트 기록용 덧붙임 (v1.4) — Apps Script 가 「오류신고_기록」 파일의 「학생 성취 분석」 탭에 한 줄 남긴다
   const out=await callAI({ action:'analyzeStudent', studentName:stuName(uid), scope:F.scope, unitTitle, worksheets,
     studentEmail:uid, className:stuClassOf(uid).label, by:tUser.email, useCount:prevCount+1, stats:{ n:sm.n, avgFirst:sm.avgFirst, avgDiff:sm.avgDiff },
@@ -1337,11 +1464,18 @@ async function runStudent(uid, noteOverride){
     timeline:{ rows:tl.rows.map(r=>({ date:r.date, title:r.title, firstTryRate:r.firstTryRate, classAvg:r.classAvg, correctRate:r.correctRate })), periods:tl.periods },
     // 세특 분량은 나이스 Byte(v4.1). targetChars 는 Byte 를 모르는 옛 Apps Script(2026-12-04 판)용 — 새 판은 targetBytes 를 쓴다
     // style(v5.0): 선생님이 고친 세특(다른 학생, 최근 3개) — Apps Script 가 문체만 참고하게 한다
-    ...(SETUK.on?{ setuk:{ on:true, targetBytes:bytes, targetChars:Math.round(bytes/3), note:noteOverride!=null?noteOverride:(savedStu[uid]?.[key]?.setukNote||''),
+    ...(SETUK.on?{ setuk:{ on:true, rules:SETUK_RULES, targetBytes:bytes, targetChars:Math.round(bytes/3), note:noteOverride!=null?noteOverride:(savedStu[uid]?.[key]?.setukNote||''),
       style:SETUK.style?setukStyleExamples(setukStyleSource(), tUser.email, uid):[],
+      units:parts.units, keywords:parts.keywords, ...(parts.evidence?{ evidence:parts.evidence }:{}),
       ...(obs.length?{ records:obs }:{}) } }:{}) });
+  const newRules=out.setukRules===SETUK_RULES;
+  const emptyByRule=!!(SETUK.on && newRules && out.setukEmpty);   // 쓸 근거(관찰기록·상위 20% 단원·키워드)가 없음
+  if(SETUK.on && !newRules && out.analysis?.setuk && !setukOldRulesWarned){ setukOldRulesWarned=true;
+    const m='⚠️ 새 초안 작성 규칙(단원 상위 20% · 총평 키워드)이 반영되지 않았습니다 — Apps Script(AI 기능)를 새 버전으로 배포해야 합니다.'; progLog(esc(m)); toast(m); }
+  if(SETUK.on && newRules && out.setukError){ const m=`⚠️ ${stuName(uid)} — 세특 초안을 만들지 못했습니다(분석은 저장, 앞 초안은 그대로): ${out.setukError}`; progLog(esc(m)); toast(m); }
+  if(emptyByRule) progLog(esc(`ℹ️ ${stuName(uid)} — 관찰기록·상위 20% 단원·총평 키워드가 모두 없어 세특 초안을 비웠습니다`));
   const prev=savedStu[uid]?.[key];
-  if(SETUK.on && !out.analysis?.setuk && !setukOldServerWarned){ setukOldServerWarned=true;
+  if(SETUK.on && !newRules && !out.analysis?.setuk && !setukOldServerWarned){ setukOldServerWarned=true;
     progLog('⚠️ 세특 초안이 오지 않았습니다 — Apps Script(AI 기능)를 새 버전으로 배포해야 합니다. 나머지 분석은 그대로 저장합니다.'); }
   const gotSetuk=!!(SETUK.on && out.analysis?.setuk);
   if(gotSetuk && obs.length && out.setukRecords==null && !obsOldServerWarned){ obsOldServerWarned=true;
@@ -1355,9 +1489,15 @@ async function runStudent(uid, noteOverride){
   const note=noteOverride!=null?noteOverride:prev?.setukNote;
   if(note) rec.setukNote=note;
   if(prev?.setukEdit){ rec.setukEdit=prev.setukEdit; rec.setukEditAt=prev.setukEditAt||''; rec.setukEditBy=prev.setukEditBy||''; if(prev.setukBase!=null) rec.setukBase=prev.setukBase; }
-  if(!rec.analysis.setuk && prev?.analysis?.setuk) rec.analysis.setuk=prev.analysis.setuk;   // 세특을 끄고 다시 분석해도 예전 초안은 남긴다
+  if(emptyByRule) rec.analysis.setuk='';   // 규칙상 쓸 것이 없으면 앞 초안(옛 방식 글)도 남기지 않는다 — 고친 글은 위에서 그대로
+  else if(!rec.analysis.setuk && prev?.analysis?.setuk) rec.analysis.setuk=prev.analysis.setuk;   // 세특을 끄고 다시 분석해도 예전 초안은 남긴다
+  // v7.0 — 이 초안이 무엇으로 만들어졌는지
+  if(newRules && (gotSetuk || emptyByRule)){
+    rec.setukRules=SETUK_RULES;
+    rec.setukUse={ records:obs.length, note:!!noteText, units:parts.ranks, kw:parts.keywords.map(k=>k.name), sem:obsSem };
+  } else if(!gotSetuk && prev?.setukRules){ rec.setukRules=prev.setukRules; rec.setukUse=prev.setukUse; }
   // 이 초안이 어느 관찰기록으로 만들어졌는지 (v6.0) — 초안을 새로 못 받았으면 앞 것을 그대로
-  if(gotSetuk){ if(!obs.length || out.setukRecords!=null) rec.setukObs={ n:obs.length?out.setukRecords:0, sem:obsSem, sig:GradeCalc.obsSig(obs) }; }
+  if(gotSetuk || emptyByRule){ if(!obs.length || out.setukRecords!=null) rec.setukObs={ n:obs.length?out.setukRecords:0, sem:obsSem, sig:GradeCalc.obsSig(obs) }; }
   else if(prev?.setukObs) rec.setukObs=prev.setukObs;
   await setDoc(doc(db,'records',uid,'teacher_ai',key), rec);
   (savedStu[uid]||(savedStu[uid]={}))[key]=rec;
@@ -1369,7 +1509,7 @@ window.runStuBatch=async()=>{
   const list=stuRowsData().filter(r=>selStu.has(r.uid));
   if(!list.length) return;
   progStart(); let ok=0, bad=0;
-  if(SETUK.on) await loadGradeSem(GSEM, true).catch(()=>{});   // 방금 적은 관찰기록까지 (못 읽으면 학생마다 알린다)
+  if(SETUK.on){ kwBankP=null; await loadGradeSem(GSEM, true).catch(()=>{}); }   // 방금 적은 관찰기록·키워드까지 (못 읽으면 학생마다 알린다)
   for(let i=0;i<list.length;i++){
     if(stopReq){ progLog('⏹ 멈췄습니다'); break; }
     const r=list[i];
@@ -1403,8 +1543,10 @@ function setukCardHtml(uid, rec, g, len){
   const editOld=setukNewer(rec);   // v5.1: 고친 글은 그대로 두고 새 AI 초안을 오른쪽에 나란히
   return `<div class="card setuk-box" style="border-color:#c4b5fd"><div class="card-hdr"><span class="card-title">📝 세특 참고 초안 <span class="small muted">수학 · 과목별 세부능력 및 특기사항</span></span>
       <span id="sd-setuk-state" class="small muted">${edit?`선생님이 고친 글 · ${fmtAt(rec.setukEditAt||'').slice(0,16)}`:ai?'AI 초안 (아직 안 고침)':''}</span></div><div class="card-body">
-    <div class="warn" style="margin-bottom:8px">⚠️ <b>AI 글을 그대로 입력하면 안 됩니다</b> — 2026 기재요령(중학교) p.19 4-다: AI 로 만든 자료를 서술형 항목에 그대로 입력하는 것은 금지, AI 는 윤문 보조로만 쓰고 입력 전 허위·과장·기재요령 위반을 선생님이 확인해야 합니다. 이 초안은 학습지 풀이 기록과 선생님이 적은 관찰기록만 보고 쓴 것이라, <b>거기에 없는 수업 중 관찰 내용</b>은 선생님이 더해야 합니다.</div>
+    <div class="warn" style="margin-bottom:8px">⚠️ <b>AI 글을 그대로 입력하면 안 됩니다</b> — 2026 기재요령(중학교) p.19 4-다: AI 로 만든 자료를 서술형 항목에 그대로 입력하는 것은 금지, AI 는 윤문 보조로만 쓰고 입력 전 허위·과장·기재요령 위반을 선생님이 확인해야 합니다. 이 초안은 학습지 풀이 기록과 선생님이 적은 관찰기록·키워드만 보고 쓴 것이라, <b>거기에 없는 수업 중 관찰 내용</b>은 선생님이 더해야 합니다.</div>
     <div class="setuk-grid"><div class="setuk-main">
+    ${rec?.setukRules===2 && rec.setukUse && cur ? `<div class="setuk-comp">이 AI 초안의 재료 — ① 개별 기록: ${rec.setukUse.records?'관찰기록 '+rec.setukUse.records+'건':''}${rec.setukUse.records&&rec.setukUse.note?' + ':''}${rec.setukUse.note?'관찰 메모':''}${rec.setukUse.records||rec.setukUse.note?'':'없음'} · ② 단원별 분석: ${(rec.setukUse.units||[]).map(u=>esc(u.title)).join(', ')||'해당 단원 없음'} · ③ 총평 키워드: ${(rec.setukUse.kw||[]).map(esc).join(', ')||'없음'}</div>`
+      : ai && !rec?.setukRules ? '<div class="setuk-comp old">이 AI 초안은 새 작성 규칙 전에 만든 것입니다 — 새로 분석하면 ① 개별 기록 → ② 단원별 분석(상위 20%) → ③ 총평(키워드) 순서로 만듭니다.</div>' : ''}
     <div id="sd-setuk-len" class="setuk-len">${len?'📏 다음 분석 분량 '+esc(setukLenText(len)):''}</div>
     ${cur?`
       ${editOld?'<div class="small" style="color:var(--amber);margin-bottom:6px">이 글은 이전 AI 초안을 고친 것입니다 — 고친 글은 그대로 두고, 다시 분석한 새 AI 초안을 오른쪽에 보여 줍니다. 필요한 문장만 옮겨 쓰거나 「⬆ 편집칸에 넣기」로 통째로 바꿀 수 있습니다(💾 저장해야 바뀝니다).</div>':''}
@@ -1428,6 +1570,7 @@ function setukCardHtml(uid, rec, g, len){
           <button class="btn" onclick="setukUseAi('${esc(uid)}')" title="편집칸의 글을 이 초안으로 바꿉니다 — 💾 고친 글 저장을 눌러야 저장됩니다">⬆ 편집칸에 넣기</button>
         </div></div>`:''}
       </div>`
+    :rec?.setukRules===2 ? '<div class="setuk-comp old">쓸 근거가 없어 초안을 비워 두었습니다 — 📒 관찰기록(또는 아래 관찰 메모) · 첫 시도 정답률 상위 20% 단원 · 🏷 총평 키워드 중 하나는 있어야 합니다.</div>'
     :`<div class="small muted">${SETUK.on&&rec&&setukOldServerWarned?'<b style="color:var(--amber)">세특 초안이 오지 않았습니다 — Apps Script(AI 기능)를 새 버전으로 배포해야 합니다.</b> ':''}아직 세특 초안이 없습니다.${SETUK.on?'위의 「🤖 분석하기」를 누르면 함께 만듭니다.':'학생 목록 위의 「📝 세특 참고 초안도 쓰기」를 켜고 분석하면 만듭니다.'}</div>`}
     <div style="margin-top:10px"><b class="small">✍️ 선생님 수업 관찰 메모</b> <span class="small muted">(선택) 📒 성적 화면의 👀 관찰기록은 저절로 반영됩니다 — 여기에는 이 초안에만 덧붙일 것을 적으세요. 다음 분석 때 반영하며, 적힌 사실만 쓰도록 지시합니다.</span>
       <textarea id="sd-setuk-note" class="setuk-note" placeholder="예: 일차함수 단원에서 그래프 해석 방법을 친구들에게 설명함">${esc(note)}</textarea></div>
@@ -1443,7 +1586,7 @@ window.setukLive=uid=>{
   cnt.textContent=`나이스 ${b.toLocaleString()} / ${SETUK_MAX_BYTES.toLocaleString()}Byte`+(b>SETUK_MAX_BYTES?` — ${(b-SETUK_MAX_BYTES).toLocaleString()}Byte 넘음`:'');
   cnt.title='나이스 Byte — 한글 1자 3Byte, 띄어쓰기·영문·숫자·문장부호·엔터 1Byte (2026 기재요령 p.162)';
   cnt.className='setuk-cnt'+(b>SETUK_MAX_BYTES?' over':'');
-  const lint=setukLint(t, stuName(uid), setukOverlapIdx(), uid, setukSimIdx());
+  const lint=setukLint(t, stuName(uid), setukOverlapIdx(), uid, setukSimIdx(), { kw:setukKwUi[uid] });
   $('sd-setuk-lint').innerHTML=lint.length?lint.map(x=>`<li>${esc(x)}</li>`).join(''):'<li style="list-style:none;margin-left:-18px;color:var(--green)">✓ 자동 점검에서 걸린 것 없음 — 그래도 내용이 사실인지는 선생님이 확인해 주세요</li>';
 };
 window.setukCopy=async()=>{
@@ -1520,7 +1663,7 @@ window.exportSetukCsv=()=>{
     const t=rec.setukEdit||rec.analysis.setuk;
     const nw=setukNewer(rec);
     return [r.cls.label, r.name, r.uid, t, rec.setukEdit?(nw?'선생님이 고침 · 새 AI 초안 있음':'선생님이 고침'):'AI 초안(고치지 않음)', setukBytes(t),
-      setukLint(t, r.name, setukOverlapIdx(), r.uid, setukSimIdx()).join(' / '), fmtAt(rec.at).slice(0,10), fmtAt(rec.setukEditAt).slice(0,10), nw?rec.analysis.setuk:''].map(setukCsvCell).join(',');
+      setukLint(t, r.name, setukOverlapIdx(), r.uid, setukSimIdx(), { kw:rec.setukUse?.kw }).join(' / '), fmtAt(rec.at).slice(0,10), fmtAt(rec.setukEditAt).slice(0,10), nw?rec.analysis.setuk:''].map(setukCsvCell).join(',');
   }));
   const scopeName=F.scope==='unit'?(UNIT_MAP[F.scopeUnit]?.title||'대단원'):'전체';
   const blob=new Blob(['\ufeff'+lines.join('\r\n')], { type:'text/csv;charset=utf-8' });
@@ -1531,8 +1674,10 @@ window.exportSetukCsv=()=>{
 window.openStuDetail=async uid=>{
   if(!savedStuLoaded || savedStuLoaded==='each') await loadSavedStu([uid]);
   let grades;
+  kwBankP=null;
   try{ await loadGradeSem(GSEM, true); grades=await gradeReportOf(uid, GSEM); }
   catch(e){ console.warn('[성적·관찰기록 로드 실패]', e.message); grades={ sem:GSEM, error:e.message }; }
+  try{ grades.units=await setukUnitsOf(uid); }catch(e){ console.warn('[단원 순위 계산 실패]', e.message); }
   if(SETUK.on && SETUK.auto) await loadGradingIdx();
   const key=stuAiKey(F.scope,F.scopeUnit);
   const rec=savedStu[uid]?.[key]||null;
@@ -1578,7 +1723,7 @@ window.sdRun=async uid=>{
   if(running) return; running=true;
   $('sd-status').textContent='🤖 분석 중… (몇십 초)';
   const noteEl=$('sd-setuk-note');
-  try{ if(SETUK.on) await loadGradeSem(GSEM, true).catch(()=>{}); await runStudent(uid, noteEl?noteEl.value.trim():undefined); running=false; await openStuDetail(uid); if(TAB==='stu'){ await renderStu(); $('modal').style.display='flex'; } }
+  try{ if(SETUK.on){ kwBankP=null; await loadGradeSem(GSEM, true).catch(()=>{}); } await runStudent(uid, noteEl?noteEl.value.trim():undefined); running=false; await openStuDetail(uid); if(TAB==='stu'){ await renderStu(); $('modal').style.display='flex'; } }
   catch(e){ running=false; $('sd-status').textContent='❌ '+e.message; }
 };
 

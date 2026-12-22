@@ -1,4 +1,4 @@
-/* grade-calc.js v1.1 (2026-12-20 🏷 총평 키워드 · v1.0 2026-12-18) — 📒 성적의 순수 계산(Firebase·화면과 무관)
+/* grade-calc.js v1.2 (2026-12-22 🗓 1·2학기 함께 · 🔁 복습 습관 자동 태그 · v1.1 2026-12-20 🏷 총평 키워드 · v1.0 2026-12-18) — 📒 성적의 순수 계산(Firebase·화면과 무관)
    grades.html(성적 화면)과 ai.html(세특 작성칸 옆의 성적·관찰기록)이 같이 읽는다 — 계산 규칙은 여기 한 곳에만 둔다.
    검증: 점검/검증_성적.js · 점검/검증_관찰기록.js · 점검/검증_총평키워드.js */
 window.GradeCalc = (function(){
@@ -297,7 +297,8 @@ window.GradeCalc = (function(){
     var rounded = roundTotal(w.score, book && book.round);
     // est = 지금까지 입력된 평가만으로 본 성취도(반영비율로 나눠 100점 환산) — 학기 중간의 세특 분량 조절에 쓴다
     var est = w.used > 0 ? achievement(roundTotal(w.score / w.used * 100, book && book.round), book && book.cutoffs) : '';
-    return { rows: rows, acts: acts, total: w, rounded: rounded, ach: w.done ? achievement(rounded, book && book.cutoffs) : '', est: est };
+    return { rows: rows, acts: acts, total: w, rounded: rounded, ach: w.done ? achievement(rounded, book && book.cutoffs) : '', est: est,
+             pct: w.used > 0 ? w.score / w.used * 100 : null, cutoffs: (book && book.cutoffs) || null, round: (book && book.round) || 0 };
   }
   /* 세특 초안에 반영할 관찰기록 — 글이 있는 것만 [{ kind:'perf'|'act', title, date, text }] */
   function obsRecords(report){
@@ -363,6 +364,73 @@ window.GradeCalc = (function(){
     return (names || []).slice(0, KW_MAX_PER_STUDENT).map(function(n){ return { name: kwName(n), desc: by[kwKey(n)] || '' }; }).filter(function(k){ return k.name; });
   }
 
+  /* ── 🗓 1·2학기 함께 (ai v7.1, 2026-12-22 교사 요청 「관찰기록을 1,2학기 한 번에 반영」) ──
+     parts = [{ sem:1|2, report }] — report 는 studentReport 결과(없으면 null) */
+  function obsOfSems(parts){
+    var out = [];
+    (parts || []).forEach(function(p){
+      if(!p || !p.report) return;
+      obsRecords(p.report).forEach(function(r){ out.push({ kind: r.kind, title: p.sem + '학기 ' + r.title, date: r.date, text: r.text }); });
+    });
+    return out;
+  }
+  /* 두 학기의 성취도 — 학기마다 입력된 평가를 100점으로 환산한 값의 평균. 점수가 있는 학기가 하나면 그 학기 */
+  function estOfSems(parts){
+    var xs = (parts || []).map(function(p){ return p && p.report; }).filter(function(r){ return r && num(r.pct); });
+    if(!xs.length) return '';
+    var last = xs[xs.length - 1];
+    return achievement(roundTotal(mean(xs.map(function(r){ return r.pct; })), last.round), last.cutoffs);
+  }
+
+  /* ── 🔁 복습 습관 자동 태그 (ai v7.1 · grades v3.1, 2026-12-22 교사 요청 「복습 학습지 완료 횟수 상위 20% 에게 총평 태그 자동 추가」) ──
+     횟수 = 그 학년 대단원 복습 학습지의 completions 합. 상위 20% = 중간석차 백분율(동점은 가운데 석차) ≤ 0.2 — 세특 ② 단원 순위와 같은 셈.
+     한 번은 완료해야 하고, 학년 학생이 5명 미만이면 붙이지 않는다. 저장하지 않고 화면이 그때그때 센다.
+     교사가 끈 학생만 grade_drafts/_setuk_auto = { off:{ 학년도:{ 이메일:true } } } 에 남긴다 */
+  var AUTO_KW_NAME = '복습 습관', AUTO_ID = '_setuk_auto', AUTO_TOP = 0.2, AUTO_MIN_PEERS = 5;
+  /* 그 학년의 복습 학습지 [{ id, title(대단원 이름) }] */
+  function reviewList(worksheets, units, grade){
+    var by = {}; (units || []).forEach(function(u){ if(u && u.id) by[u.id] = u; });
+    return (worksheets || []).filter(function(w){ return w && w.type === 'review'; }).map(function(w){
+      var u = by[w.unitId], g = u && u.grade != null ? String(u.grade) : '';
+      if(g && String(grade) !== g) return null;
+      return { id: w.id, title: String((u && u.title) || w.title || '') };
+    }).filter(Boolean);
+  }
+  /* 한 학생의 기록 { 학습지ID: 기록 } → { n: 완료 횟수 합, units: [많이 한 순 대단원 이름] } */
+  function reviewCount(records, list){
+    var n = 0, by = {};
+    (list || []).forEach(function(w){
+      var c = Number(records && records[w.id] && records[w.id].completions) || 0;
+      if(c <= 0) return;
+      n += c; by[w.title] = (by[w.title] || 0) + c;
+    });
+    return { n: n, units: Object.keys(by).filter(Boolean).sort(function(a, b){ return by[b] - by[a] || a.localeCompare(b, 'ko'); }) };
+  }
+  /* { 이메일: reviewCount 결과 } (학년 학생 전부 — 안 한 학생은 n 0) → { 이메일: { n, units, rank, ties, peers, top } } */
+  function reviewRank(counts){
+    var emails = Object.keys(counts || {}), out = {};
+    emails.forEach(function(e){
+      var me = counts[e], above = 0, ties = 0;
+      emails.forEach(function(o){ if(counts[o].n > me.n) above++; else if(counts[o].n === me.n) ties++; });
+      var pct = (above + (ties + 1) / 2) / emails.length;
+      out[e] = { n: me.n, units: me.units, rank: above + 1, ties: ties, peers: emails.length,
+                 top: emails.length >= AUTO_MIN_PEERS && me.n > 0 && pct <= AUTO_TOP + EPS };
+    });
+    return out;
+  }
+  /* AI 에 함께 보내는 설명 — 횟수·순위는 보내지 않는다 */
+  function reviewDesc(units){
+    var names = (units || []).slice(0, 3).map(function(t){ return '「' + oneLine(t, 20) + '」'; }).join(', ');
+    return oneLine((names ? names + ' 단원 ' : '단원 ') + '복습 학습지를 여러 번 반복해 풀며 배운 내용을 꾸준히 다짐', KW_DESC_MAX);
+  }
+  function autoOff(data, year, email){ return !!(data && data.off && data.off[String(year)] && data.off[String(year)][email]); }
+  /* 교사가 켠 키워드 + 자동 태그. 교사의 선택이 먼저 — 5개가 다 찼으면 자동 태그는 넣지 않는다 */
+  function kwWithAuto(manual, on){
+    var list = (manual || []).slice(0, KW_MAX_PER_STUDENT);
+    if(on && list.length < KW_MAX_PER_STUDENT && !list.some(function(n){ return kwKey(n) === kwKey(AUTO_KW_NAME); })) list.push(AUTO_KW_NAME);
+    return list;
+  }
+
   /* gradebooks 문서 → 계산에 쓰는 꼴 */
   function normBook(d){
     d = d || {};
@@ -389,6 +457,8 @@ window.GradeCalc = (function(){
     MISC_ID: MISC_ID, MISC_NAME: MISC_NAME, OBS_MAX: OBS_MAX, scoreRec: scoreRec, obsText: obsText, actList: actList,
     studentReport: studentReport, obsRecords: obsRecords, obsSig: obsSig, normBook: normBook,
     KW_BANK_ID: KW_BANK_ID, KW_MAX_PER_STUDENT: KW_MAX_PER_STUDENT, KW_NAME_MAX: KW_NAME_MAX, KW_DESC_MAX: KW_DESC_MAX, KW_BANK_MAX: KW_BANK_MAX,
-    KW_PRESETS: KW_PRESETS, kwName: kwName, kwKey: kwKey, normBank: normBank, bankOf: bankOf, kwOf: kwOf, kwWithDesc: kwWithDesc
+    KW_PRESETS: KW_PRESETS, kwName: kwName, kwKey: kwKey, normBank: normBank, bankOf: bankOf, kwOf: kwOf, kwWithDesc: kwWithDesc,
+    obsOfSems: obsOfSems, estOfSems: estOfSems, AUTO_KW_NAME: AUTO_KW_NAME, AUTO_ID: AUTO_ID, reviewList: reviewList,
+    reviewCount: reviewCount, reviewRank: reviewRank, reviewDesc: reviewDesc, autoOff: autoOff, kwWithAuto: kwWithAuto
   };
 })();

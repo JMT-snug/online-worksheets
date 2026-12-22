@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <link rel="icon" href="data:,">
-<meta name="app-version" content="grades-v3.1">
+<meta name="app-version" content="grades-v3.2">
 <script src="site-nav.js?v=1.3"></script>
 <script src="access.js?v=1.0"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -27,6 +27,8 @@
   · v3.0 (2026-12-20 교사 요청 「총평을 위한 키워드 입력 · 우수 사례에서 키워드 추출 + 교사 추가 → 학생별 토글」):
           🏷 총평 키워드 탭 — 키워드 목록(기본 13개 + 교사 추가 + 🌐 우수 사례에서 추출)을 두고 학생마다 눌러 켜고 끈다(적는 즉시 저장, 학생에게는 안 보임).
           ai.html 세특 초안의 총평(메타인지·자기주도 학습·과제 집착력 …)은 키워드를 켠 학생에게만 쓴다.
+  · v3.2 (2026-12-22 교사 요청 「성적 관찰기록 드롭다운에 1·2학기가 없어」) 👀 관찰기록 탭의 학기 드롭다운에 「1·2학기」 —
+          반 학생마다 두 학기의 관찰기록을 나란히 본다(읽기 전용, 글을 누르면 그 학기 입력 칸으로). CSV 도 두 학기를 함께 낸다.
   · v3.1 (2026-12-22 교사 요청) 🔁 복습 학습지 완료 횟수가 학년 상위 20% 인 학생에게 「복습 습관」 태그를 자동으로 붙인다.
           횟수는 🏷 탭을 열 때 센다(학생마다 복습 기록만 읽음). 학생별로 끌 수 있고, 끈 것만 grade_drafts/_setuk_auto 에 남는다.
           목록 = grade_drafts/_setuk_keywords, 학생별 선택 = grade_drafts 문서의 kw(교사만 읽고 쓰는 문서라 규칙은 그대로). 추출은 AI기능 Apps Script action:'setukKeywords'.
@@ -131,6 +133,12 @@ table.sheet{border-collapse:separate;border-spacing:0;width:100%;font-size:13px}
 .sheet textarea.ob:focus{outline:none;border-color:var(--accent);background:var(--acc-lt)}
 .sheet tr.ob-row td{vertical-align:top;padding-top:6px}
 .sheet td.ob-score{font-size:12px;color:var(--ink2)}
+.sheet td.ob-both{white-space:normal;text-align:left;vertical-align:top;width:50%;min-width:220px;padding:6px 8px}
+.ob-item{display:block;width:100%;text-align:left;background:#fff;border:1px solid var(--rule);border-left:3px solid var(--accent);border-radius:6px;padding:5px 8px;margin-bottom:4px;font-family:inherit;font-size:13px;line-height:1.6;color:inherit;cursor:pointer;white-space:pre-wrap;overflow-wrap:anywhere}
+.ob-item:hover{background:var(--acc-lt)}
+.ob-item b{display:block;font-size:11px;color:var(--ink3)}
+.ob-add{border:none;background:none;padding:2px 0;font-family:inherit;font-size:12px;color:var(--ink3);cursor:pointer}
+.ob-add:hover{color:var(--accent)}
 .as-card.act-form{border-left:4px solid var(--accent)}
 .as-card.act-form input[type=date]{padding:5px 8px;border:1.5px solid var(--rule);border-radius:7px;font-family:inherit;font-size:13px}
 
@@ -303,6 +311,8 @@ let drafts = {};                        // 반 → grade_drafts 문서
 let names = {};                         // 이메일 → 이름
 let tab = 'input', selCls = '', selAid = '';
 let selObs = '';                        // 👀 관찰기록에서 고른 것 — 수행평가 ID · 활동 ID · 'misc'
+let bothSem = false;                    // 👀 관찰기록에서 「1·2학기」 모아 보기 (v3.2)
+let other = null;                       // 모아 보기에서 읽은 다른 학기 { id, book, drafts }
 let bank = [];                          // 🏷 총평 키워드 목록 [{name, desc, src}]
 let auto = { key: '', p: null, rank: null, off: {}, err: '' };   // 🔁 복습 습관 자동 태그 — 학년도-학년마다 한 번 센다 (v3.1)
 let kwp = null;                         // 🌐 우수 사례 추출 창 { text, busy, msg, found, sources }
@@ -473,6 +483,7 @@ async function startTeacher(){
   selCls = saved.c ? String(saved.c) : '';
   selAid = saved.a || '';
   selObs = saved.o || '';
+  bothSem = saved.b === 1;
   // AI 분석실의 「✏️ 관찰기록 적기」·「🏷 키워드 정하기」 링크 — grades.html?tab=obs|kw&g=1&s=2&c=3
   const qp = new URLSearchParams(location.search);
   if(qp.get('tab') === 'obs' || qp.get('tab') === 'kw'){
@@ -480,13 +491,14 @@ async function startTeacher(){
     const g = Number(qp.get('g')), s = Number(qp.get('s'));
     if(gradeOptions().includes(g)) selGrade = g;
     if(s === 1 || s === 2) selSem = s;
+    bothSem = false;   // 링크는 「적으러」 오는 것 — 한 학기 입력 화면으로
     if(qp.get('c')) selCls = String(qp.get('c'));
     history.replaceState(null, '', location.pathname);
   }
   await loadBook();
 }
 function saveSel(){
-  try{ localStorage.setItem(LS_KEY, JSON.stringify({ y: selYear, g: selGrade, s: selSem, t: tab, c: selCls, a: selAid, o: selObs })); }catch(e){}
+  try{ localStorage.setItem(LS_KEY, JSON.stringify({ y: selYear, g: selGrade, s: selSem, t: tab, c: selCls, a: selAid, o: selObs, b: bothSem ? 1 : 0 })); }catch(e){}
 }
 
 /* 학급 — teacher 8.0 과 같은 기준: 모든 teacher_data 문서를 합치고, 같은 학급키는 내 문서 것을 쓴다 */
@@ -563,7 +575,7 @@ const curA = () => (book && book.assessments.find(a => a.id === selAid)) || null
 
 async function loadBook(){
   await flushNow();
-  book = null; bookExists = false; drafts = {}; editBook = null; setDirty = false; loadErr = ''; actForm = null; bank = GC.bankOf(null);
+  book = null; bookExists = false; drafts = {}; other = null; editBook = null; setDirty = false; loadErr = ''; actForm = null; bank = GC.bankOf(null);
   $('view').innerHTML = '<div class="loading">불러오는 중…</div>';
   const b = bid();
   try{
@@ -706,7 +718,7 @@ function render(){
   let h = `<div class="tools">
     <select data-act="selYear">${ys.map(y => `<option value="${y}" ${y === selYear ? 'selected' : ''}>${y}학년도</option>`).join('')}</select>
     <select data-act="selGrade">${gs.map(g => `<option value="${g}" ${g === selGrade ? 'selected' : ''}>${g}학년</option>`).join('')}</select>
-    <select data-act="selSem"><option value="1" ${selSem === 1 ? 'selected' : ''}>1학기</option><option value="2" ${selSem === 2 ? 'selected' : ''}>2학기</option></select>
+    <select data-act="selSem"><option value="1" ${selSem === 1 ? 'selected' : ''}>1학기</option><option value="2" ${selSem === 2 ? 'selected' : ''}>2학기</option>${tab === 'obs' ? `<option value="0" ${bothSem ? 'selected' : ''}>1·2학기</option>` : ''}</select>
     <span class="sp"></span><span id="save-st"></span>
   </div>
   <div class="tabs">
@@ -751,9 +763,9 @@ function renderTab(){
     renderSheet();
     fillNames(selCls);
   } else if(tab === 'obs'){
-    h += obsChipsHtml() + '<div id="sheet-box"></div>';
+    h += (bothSem ? '' : obsChipsHtml()) + '<div id="sheet-box"></div>';
     box.innerHTML = h;
-    renderObs();
+    if(bothSem) renderBoth(); else renderObs();
     fillNames(selCls);
   } else if(tab === 'kw'){
     h += kwBankHtml() + '<div id="sheet-box"></div>';
@@ -770,10 +782,10 @@ function renderTab(){
 
 /* ════════ 👀 관찰기록 (v2.0) ════════ */
 const obsOf = (e, key, cn) => GC.obsText(drafts, e, key, cn == null ? selCls : cn);
-/* 적을 수 있는 것: 수행평가들 · 🗒 수시 관찰 · 활동들 */
-function obsKinds(cn){
-  const perf = (book.assessments || []).filter(a => a.kind === 'perf').map(a => ({ id: a.id, type: 'perf', name: a.name || '(이름 없음)', date: '', a }));
-  const acts = GC.actList(drafts, cn, classEmails(cn)).map(x => ({ id: x.id, type: 'act', name: x.name, date: x.date }));
+/* 적을 수 있는 것: 수행평가들 · 🗒 수시 관찰 · 활동들 (bk·dr 를 주면 다른 학기 것) */
+function obsKinds(cn, bk = book, dr = drafts){
+  const perf = (bk.assessments || []).filter(a => a.kind === 'perf').map(a => ({ id: a.id, type: 'perf', name: a.name || '(이름 없음)', date: '', a }));
+  const acts = GC.actList(dr, cn, classEmails(cn)).map(x => ({ id: x.id, type: 'act', name: x.name, date: x.date }));
   return perf.concat([{ id: GC.MISC_ID, type: 'misc', name: GC.MISC_NAME, date: '' }], acts);
 }
 const curObs = kinds => kinds.find(k => k.id === selObs) || kinds[0];
@@ -887,6 +899,62 @@ function csvObs(cn){
   const rows = [['번호', '아이디', '이름', ...kinds.map(k => k.name + (k.date ? `(${k.date})` : ''))]];
   classEmails(cn).forEach(e => rows.push([noOf(cn, e), GC.sid(e), names[e] || '', ...kinds.map(k => safe(obsOf(e, k.id, cn)))]));
   download(`관찰기록_${bid()}_${cn}반.csv`, GC.csv(rows));
+}
+
+/* ── 🗓 1·2학기 모아 보기 (v3.2) — 읽기 전용. 지금 학기는 들고 있는 것(방금 적은 것 포함), 다른 학기는 읽어 온다 ── */
+const semOf = s => s === selSem ? { book, drafts } : other;
+/* 한 학생의 한 학기 기록 — 글이 있는 것만 */
+const entriesOf = (e, s, cn) => { const x = semOf(s); return obsKinds(cn, x.book, x.drafts).map(k => ({ ...k, text: GC.obsText(x.drafts, e, k.id, cn).trim() })).filter(k => k.text); };
+async function renderBoth(){
+  const box = $('sheet-box'); if(!box) return;
+  const cn = selCls, emails = classEmails(cn);
+  if(!emails.length){ box.innerHTML = '<div class="empty-msg">이 학급에 등록된 학생이 없습니다.</div>'; return; }
+  const sem = 3 - selSem, id = GC.bookId(selYear, selGrade, sem);
+  if(!other || other.id !== id){
+    box.innerHTML = `<div class="loading">${sem}학기 기록을 읽는 중…</div>`;
+    try{
+      const [bs, ds] = await Promise.all([
+        getDoc(doc(db, 'gradebooks', id)),
+        getDocs(query(collection(db, 'grade_drafts'), where('bookId', '==', id)))
+      ]);
+      const dr = {};
+      ds.forEach(d => { const x = d.data(); dr[String(x.classNum)] = x; Object.entries(x.names || {}).forEach(([e, n]) => { if(n && !names[e]) names[e] = n; }); });
+      other = { id, book: normBook(bs.exists() ? bs.data() : {}), drafts: dr };
+    }catch(e){
+      if($('sheet-box') === box) box.innerHTML = `<div class="warn-box">${sem}학기 기록을 읽지 못했습니다: ${esc(e.message)}</div>`;
+      return;
+    }
+    if($('sheet-box') !== box) return;   // 읽는 사이에 다른 화면·반으로 옮겨 갔다
+  }
+  const rows = emails.map(e => ({ e, by: { 1: entriesOf(e, 1, cn), 2: entriesOf(e, 2, cn) } }));
+  const count = s => rows.reduce((n, r) => n + r.by[s].length, 0);
+  const has = rows.filter(r => r.by[1].length || r.by[2].length).length;
+  const cell = (e, s, list) => `<td class="ob-both">${list.length
+    ? list.map(x => `<button type="button" class="ob-item" data-act="obsGo" data-s="${s}" data-k="${esc(x.id)}" data-e="${esc(e)}" title="${s}학기 입력 칸에서 고치기"><b>${x.type === 'misc' ? '🗒 ' : ''}${esc(x.name)}${x.date ? ' · ' + mdDate(x.date) : ''}</b>${esc(x.text)}</button>`).join('')
+    : `<button type="button" class="ob-add" data-act="obsGo" data-s="${s}" data-e="${esc(e)}">+ 적기</button>`}</td>`;
+  box.innerHTML = `<div class="act-bar"><b>1·2학기 모아 보기</b>
+      <span class="act-info" id="both-count">기록이 있는 학생 ${has}/${emails.length}명 · 1학기 ${count(1)}건 · 2학기 ${count(2)}건</span><span class="sp"></span>
+      <button class="btn sm" data-act="csvObsAll" title="이 반의 두 학기 관찰기록 전부">⬇ CSV</button></div>
+    <div class="sheet-wrap"><table class="sheet"><thead><tr><th>번호</th><th>아이디</th><th style="text-align:left">이름</th><th style="text-align:left">1학기</th><th style="text-align:left">2학기</th></tr></thead><tbody>`
+    + rows.map(r => `<tr class="ob-row"><td class="no">${esc(noOf(cn, r.e))}</td><td class="sid">${esc(GC.sid(r.e))}</td><td class="nm" data-name="${esc(r.e)}">${esc(names[r.e] || '')}</td>${cell(r.e, 1, r.by[1])}${cell(r.e, 2, r.by[2])}</tr>`).join('')
+    + `</tbody></table></div>
+    <div class="tip">💡 이 화면은 보기만 합니다 — <b>글을 누르면</b> 그 학기의 입력 칸으로 갑니다. 🤖 AI 분석실에서 <b>「1·2학기」</b>를 고르면 두 학기 기록이 함께 초안에 들어갑니다(한 학생 40건·8,000자까지). <b>학생에게는 보이지 않습니다.</b></div>`;
+}
+/* 모아 보기에서 누른 칸 → 그 학기 입력 화면의 그 학생 칸 */
+async function openObs(sem, key, email){
+  bothSem = false; actForm = null; selSem = sem;
+  if(key) selObs = key;
+  await loadBook();
+  const el = document.querySelector(`textarea.ob[data-e="${CSS.escape(email)}"]`);
+  if(el){ el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); }
+}
+function csvObsAll(cn){
+  if(!other) return;
+  const safe = t => /^[=+\-@]/.test(t) ? ' ' + t : t;
+  const cols = [1, 2].flatMap(s => { const x = semOf(s); return obsKinds(cn, x.book, x.drafts).map(k => ({ s, k, dr: x.drafts })); });
+  const rows = [['번호', '아이디', '이름', ...cols.map(c => `${c.s}학기 ${c.k.name}${c.k.date ? `(${c.k.date})` : ''}`)]];
+  classEmails(cn).forEach(e => rows.push([noOf(cn, e), GC.sid(e), names[e] || '', ...cols.map(c => safe(GC.obsText(c.dr, e, c.k.id, cn)))]));
+  download(`관찰기록_${selYear}-${selGrade}_1·2학기_${cn}반.csv`, GC.csv(rows));
 }
 
 /* ════════ 🏷 총평 키워드 (v3.0) ════════ */
@@ -1376,6 +1444,8 @@ view.addEventListener('click', async ev => {
   if(act === 'actSave'){ await saveAct(); return; }
   if(act === 'actDel'){ await deleteAct(); return; }
   if(act === 'csvObs'){ csvObs(selCls); return; }
+  if(act === 'obsGo'){ await openObs(Number(t.dataset.s), t.dataset.k, t.dataset.e); return; }
+  if(act === 'csvObsAll'){ csvObsAll(selCls); return; }
   if(act === 'kwTog'){ toggleKw(t.dataset.e, t.dataset.k); return; }
   if(act === 'kwAuto'){ await toggleAuto(t.dataset.e); return; }
   if(act === 'kwOpen'){ kwp = kwp || { text: '', busy: false, msg: '', found: null, sources: [] }; drawKwPanel(); return; }
@@ -1411,7 +1481,8 @@ view.addEventListener('change', async ev => {
     const v = Number(t.value);
     if(act === 'selYear'){ selYear = v; const gs = gradeOptions(); if(!gs.includes(selGrade)) selGrade = gs[0]; }
     else if(act === 'selGrade') selGrade = v;
-    else selSem = v;
+    else if(v === 0){ bothSem = true; actForm = null; render(); return; }   // 1·2학기 — 지금 학기는 그대로 두고 모아 보기
+    else { bothSem = false; selSem = v; }
     await loadBook(); return;
   }
   if(t.dataset.f) onSettingInput(t);

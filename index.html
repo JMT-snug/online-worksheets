@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-  <meta name="app-version" content="18.1">
+  <meta name="app-version" content="19.0">
   <script src="site-nav.js?v=1.1" defer></script>
   <script src="access.js?v=1.0"></script>
 <link rel="icon" href="data:,">
@@ -275,6 +275,21 @@ header{position:sticky;top:0;z-index:200;background:var(--ink);height:52px;displ
 .grade-tab.on.g1{background:var(--g1)}
 .grade-tab.on.g2{background:var(--g2)}
 .grade-tab.on.g3{background:var(--g3)}
+/* 🎮 놀이방 (v19.0) — 학년 버튼 옆 단추 + 게임 링크 카드 */
+.grade-tab.on.gp{background:#7c3aed}
+@media(max-width:420px){.grade-tab{padding:5px 9px}}
+#play-box{display:none}
+.play-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.play-card{display:flex;align-items:center;gap:12px;background:var(--paper);border:1px solid var(--rule);border-left:3px solid #7c3aed;
+  border-radius:10px;padding:14px;text-decoration:none;color:var(--ink);transition:box-shadow .15s,transform .15s}
+.play-card:hover{box-shadow:0 3px 12px rgba(0,0,0,.09);transform:translateY(-1px)}
+.play-card.off{opacity:.55;border-left-color:var(--rule)}
+.play-ico{font-size:30px;line-height:1;flex:none}
+.play-txt{min-width:0}
+.play-name{font-size:15px;font-weight:700;line-height:1.35;word-break:keep-all;overflow-wrap:anywhere}
+.play-desc{font-size:12px;color:var(--ink3);line-height:1.5;overflow-wrap:anywhere}
+.play-off{font-size:11px;font-weight:700;color:#b45309}
+.play-empty{padding:40px 16px;text-align:center;color:var(--ink3);font-size:14px;background:var(--paper);border:1px dashed var(--rule);border-radius:10px}
 .matrix-tbl.one-grade{min-width:0}
 .matrix-tbl.one-grade .mtd{border-left:none;padding-left:10px}
 /* 한 학년만 볼 때는 영역별 단원을 가로로 늘어놓는다 — 한 줄에 최대 4개, 폭이 좁으면 3→2개 */
@@ -833,7 +848,8 @@ header{position:sticky;top:0;z-index:200;background:var(--ink);height:52px;displ
     </div>
     <div class="dash-sub" id="dash-sub">학습할 단원을 선택하세요.</div>
     <div id="exam-banner"></div>
-    <div class="matrix-wrap">
+    <div id="play-box"></div>
+    <div class="matrix-wrap" id="matrix-wrap">
       <table class="matrix-tbl" id="matrix-tbl">
         <thead>
           <tr>
@@ -1295,7 +1311,7 @@ document.getElementById("btn-login").addEventListener("click", async () => {
   try { await signInWithPopup(auth, p); }
   catch(e) { alert("로그인 오류: " + e.message); }
 });
-document.getElementById("btn-logout").addEventListener("click", () => { try{ sessionStorage.removeItem('dashGrade'); }catch(e){} try{ stopRemoteNotices(); }catch(e){} try{ stopMyQuestions(); }catch(e){} signOut(auth); });
+document.getElementById("btn-logout").addEventListener("click", () => { try{ sessionStorage.removeItem('dashGrade'); sessionStorage.removeItem('dashPlay'); }catch(e){} try{ stopRemoteNotices(); }catch(e){} try{ stopMyQuestions(); }catch(e){} signOut(auth); });
 
 // 로그인 화면 버전 표시
 document.addEventListener('DOMContentLoaded', ()=>{
@@ -1495,7 +1511,8 @@ onAuthStateChanged(auth, async u => {
   const pExam = loadExamConfig().catch(e=>{ console.warn('[시험 설정 로드 실패]', e); });   // 📝 시험 대비 (v8.78)
   try{ watchRemoteNotices(); }catch(e){ console.warn('[교사 공지 구독 실패]', e); }   // 📢 교사가 보내는 공지 (v8.88)
   try{ watchMyQuestions(); }catch(e){ console.warn('[내 질문 구독 실패]', e); }   // ❓ 선생님 답변 알림 (v11.0)
-  await Promise.all([pExam, pTeacher]);
+  const pPlay = loadPlayroom();   // 🎮 놀이방 게임 링크 (v19.0) — 실패해도 스스로 처리한다
+  await Promise.all([pExam, pTeacher, pPlay]);
   try{
     await loadDash();
   }catch(e){
@@ -1610,6 +1627,7 @@ async function loadDash() {
     curGrade=g;
   }
   { const lg=studentGradeLock(); if(lg) curGrade=lg; }   // v17.2: 학번으로 학년이 정해진 학생은 그 학년만
+  try{ playOpen = sessionStorage.getItem('dashPlay')==='1'; }catch(e){}   // 🎮 놀이방을 보다가 새로고침하면 그대로
   renderGradeTabs();
   renderCards();
 }
@@ -1631,6 +1649,42 @@ async function loadDash() {
        ② 기본(마스터) 교사: 최근에 연 단원의 학년 (교사 미리보기는 records 를 남기지 않으므로
           showUnitPage 가 localStorage 에 적어 두는 것을 쓴다) → 없으면 전체 */
 let curGrade = null;   // null=아직 미정, 0=전체, 1~3=학년
+/* ══════════ 🎮 놀이방 (v19.0, 교사 요청 2026-12-29) ══════════
+   학년 버튼 옆의 「🎮 놀이방」 — 교사가 edit 「🎮 놀이방」에서 넣은 게임 링크를 카드로 보여 주고, 누르면 새 창에서 연다.
+   저장: Firestore units/playroom = { id, kind:'playroom', games:[{id,title,url,icon,desc,show}] }
+     · 단원 컬렉션을 빌려 쓴다 — 교사 쓰기·학생 읽기 권한이 이미 맞아 규칙을 고칠 필요가 없다.
+     · **order 칸을 절대 넣지 말 것** — 모든 화면이 단원을 orderBy('order') 로 읽어서, order 가 없는 이 문서는 단원 목록에 안 나온다.
+   학년 제한(studentGradeLock)과 상관없이 모두에게 같은 게임을 보인다. show:false 는 학생에게 숨김(교사에겐 흐리게 보임).
+   학생에게 보일 게임이 하나도 없으면 버튼 자체가 없다 — 모두 숨기면 놀이방이 닫힌다. curGrade 는 건드리지 않는다(알림·시험 배너가 쓴다). */
+let playOpen = false;
+let PLAY_GAMES = [];
+async function loadPlayroom(){
+  try{
+    const s=await getDoc(doc(db,'units','playroom'));
+    const g=s.exists() ? s.data().games : null;
+    PLAY_GAMES=(Array.isArray(g)?g:[]).filter(x=>x && x.title && /^https?:\/\//i.test(String(x.url||'')));   // http(s) 주소만 — javascript: 같은 주소는 버린다
+  }catch(e){ console.warn('[놀이방 읽기 실패]', e.message); }
+}
+function playGames(){ return isTeacherAcct() ? PLAY_GAMES : PLAY_GAMES.filter(g=>g.show!==false); }
+function playTabOn(){ return isTeacherAcct() || playGames().length>0; }
+function playShowing(){ return playOpen && playTabOn(); }
+function playTabHtml(){ return playTabOn() ? `<button type="button" class="grade-tab gp${playShowing()?' on':''}" data-play="1">🎮 놀이방</button>` : ''; }
+function openPlayroom(){
+  playOpen=true;
+  try{ sessionStorage.setItem('dashPlay','1'); }catch(e){}
+  renderGradeTabs(); renderCards();
+  loadPlayroom().then(()=>{ if(playOpen){ renderGradeTabs(); renderCards(); } });   // 그사이 교사가 바꾼 목록(숨김 포함)을 바로 반영
+}
+function renderPlayroom(){
+  const box=document.getElementById('play-box'); if(!box) return;
+  const list=playGames();
+  box.innerHTML = !list.length
+    ? '<div class="play-empty">아직 게임이 없어요. 편집 화면 왼쪽 아래 「🎮 놀이방」에서 게임 링크를 넣어 주세요.</div>'
+    : '<div class="play-grid">'+list.map(g=>`<a class="play-card${g.show===false?' off':''}" href="${escHtml(g.url)}" target="_blank" rel="noopener noreferrer">
+        <span class="play-ico">${escHtml(g.icon||'🎮')}</span>
+        <span class="play-txt"><span class="play-name" style="display:block">${escHtml(g.title)}</span>${g.desc?`<span class="play-desc" style="display:block">${escHtml(g.desc)}</span>`:''}${g.show===false?'<span class="play-off">🙈 학생에게 숨김</span>':''}</span>
+      </a>`).join('')+'</div>';
+}
 function schoolYear(){ const d=new Date(); return d.getMonth()>=2 ? d.getFullYear() : d.getFullYear()-1; }
 function gradeFromStudentId(email){
   const m=/^(\d{5})@/.exec(String(email||'').trim());
@@ -1704,7 +1758,8 @@ function gradeBlocked(ws){
 function setGrade(g){
   const lg=studentGradeLock(); if(lg) g=lg;
   curGrade=GRADES.includes(g)?g:0;
-  try{ sessionStorage.setItem('dashGrade', String(curGrade)); }catch(e){}
+  playOpen=false;   // 🎮 놀이방을 보고 있었으면 단원으로 돌아온다
+  try{ sessionStorage.setItem('dashGrade', String(curGrade)); sessionStorage.removeItem('dashPlay'); }catch(e){}
   renderGradeTabs();
   renderCards();
 }
@@ -1714,15 +1769,19 @@ function renderGradeTabs(){
   const cur=curGrade??0;
   const lg=studentGradeLock();
   const sub=document.getElementById('dash-sub');
-  if(lg){   // 묶인 학생: 자기 학년 표시 하나만
-    box.innerHTML=`<span class="grade-tab g${lg} on" style="cursor:default">${lg}학년</span>`;
-    if(sub) sub.textContent=`${lg}학년 단원이에요.`;
+  const play=playShowing(), playSub='게임을 누르면 새 창에서 열려요.';
+  const bind=()=>box.querySelectorAll('button.grade-tab').forEach(b=>b.addEventListener('click',()=>b.dataset.play ? openPlayroom() : setGrade(+b.dataset.g)));
+  if(lg){   // 묶인 학생: 자기 학년 표시 하나만 (놀이방을 보는 동안은 그 표시가 돌아오는 버튼이 된다)
+    box.innerHTML=(play ? `<button type="button" class="grade-tab g${lg}" data-g="${lg}">${lg}학년</button>`
+                        : `<span class="grade-tab g${lg} on" style="cursor:default">${lg}학년</span>`)+playTabHtml();
+    bind();
+    if(sub) sub.textContent = play ? playSub : `${lg}학년 단원이에요.`;
     return;
   }
   box.innerHTML=[1,2,3,0].map(g=>
-    `<button type="button" class="grade-tab g${g}${cur===g?' on':''}" data-g="${g}">${g?g+'학년':'전체'}</button>`).join('');
-  box.querySelectorAll('.grade-tab').forEach(b=>b.addEventListener('click',()=>setGrade(+b.dataset.g)));
-  if(sub) sub.textContent = cur ? `${cur}학년 단원이에요. 다른 학년은 위 버튼으로 바꿀 수 있어요.` : '학습할 단원을 선택하세요.';
+    `<button type="button" class="grade-tab g${g}${!play&&cur===g?' on':''}" data-g="${g}">${g?g+'학년':'전체'}</button>`).join('')+playTabHtml();
+  bind();
+  if(sub) sub.textContent = play ? playSub : cur ? `${cur}학년 단원이에요. 다른 학년은 위 버튼으로 바꿀 수 있어요.` : '학습할 단원을 선택하세요.';
 }
 
 /* ══════════ 📝 시험 대비 (v8.78) ══════════
@@ -2239,6 +2298,10 @@ function makeUnitItem(unit) {
 }
 
 function renderCards() {
+  // 🎮 놀이방을 보는 동안은 단원 표·시험 배너 대신 게임 카드 (v19.0)
+  const play = playShowing();
+  [['play-box',play],['exam-banner',!play],['matrix-wrap',!play]].forEach(([id,on])=>{ const el=document.getElementById(id); if(el) el.style.display = on ? 'block' : 'none'; });
+  if(play){ renderPlayroom(); return; }
   renderExamBanner();   // 📝 시험 대비 배너 (v8.78) — 학년 선택에 따라 다시 그린다
   const tbody = document.getElementById("matrix-body");
   tbody.innerHTML = "";

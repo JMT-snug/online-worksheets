@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-  <meta name="app-version" content="19.0">
+  <meta name="app-version" content="19.1">
   <script src="site-nav.js?v=1.1" defer></script>
   <script src="access.js?v=1.0"></script>
 <link rel="icon" href="data:,">
@@ -1484,6 +1484,7 @@ function kickThisWindow(why){
 
 onAuthStateChanged(auth, async u => {
   if(window._reportBusy && u && user && u.uid===user.uid) return; // 신고 처리 중 재인증으로 인한 화면 재로딩 방지
+  playOnly = false;   // 🎮 계정이 바뀌면 「놀이방만」 상태를 처음으로 (v19.1)
   if (!u) { try{ Access.hideBlocked(); }catch(e){} releaseSingleWindow(); showPage("login-page"); updateHeader(null); try{ stopMyQuestions(); }catch(e){} return; }
   user = u;
   try{ claimSingleWindow(); }catch(e){ console.warn('[창 하나만 준비 실패]', e); }   // 🪟 이 창이 이 계정의 유일한 창이라고 알린다 (v8.95)
@@ -1500,6 +1501,7 @@ onAuthStateChanged(auth, async u => {
     if(auth.currentUser!==u) return;   // 그사이 로그아웃·계정 전환
     console.warn('[접속 제한] 지금 학년도 명단에 없는 계정', u.email);
     try{ releaseSingleWindow(); }catch(e){}
+    if(await enterPlayOnly(u)) return;   // 🎮 v19.1: 학교 계정이면 놀이방만 연다 (놀이방이 닫혀 있거나 학교 계정이 아니면 아래 안내)
     showPage("login-page"); updateHeader(null);
     Access.showBlocked({ email:u.email, onLogout:()=>signOut(auth) });
     return;
@@ -1658,6 +1660,7 @@ let curGrade = null;   // null=아직 미정, 0=전체, 1~3=학년
    학생에게 보일 게임이 하나도 없으면 버튼 자체가 없다 — 모두 숨기면 놀이방이 닫힌다. curGrade 는 건드리지 않는다(알림·시험 배너가 쓴다). */
 let playOpen = false;
 let PLAY_GAMES = [];
+let playOnly = false;   // 학급 명단에 없는 학교 계정 — 놀이방만 (v19.1, 아래 enterPlayOnly)
 async function loadPlayroom(){
   try{
     const s=await getDoc(doc(db,'units','playroom'));
@@ -1665,8 +1668,29 @@ async function loadPlayroom(){
     PLAY_GAMES=(Array.isArray(g)?g:[]).filter(x=>x && x.title && /^https?:\/\//i.test(String(x.url||'')));   // http(s) 주소만 — javascript: 같은 주소는 버린다
   }catch(e){ console.warn('[놀이방 읽기 실패]', e.message); }
 }
+/* 🎮 놀이방만 (v19.1, 교사 요청 2026-12-31 「학급 등록이 되지 않은 학교 계정은 놀이방만」)
+   지금 학년도 명단에 없는 계정 중 **학교 계정(Access.DOMAIN)** 이면 접속 차단 안내 대신 놀이방 화면만 연다. 열었으면 true.
+   학습지·진도·질문·알림은 읽지도 띄우지도 않는다 — 규칙도 units/playroom 하나만 읽게 한다(다른 문서는 studentOk 가 막는다).
+   보일 게임이 없거나 규칙이 아직 게시되지 않아 못 읽으면 false → 예전처럼 「접속할 수 없는 계정」 안내. */
+async function enterPlayOnly(u){
+  if(!String(u.email||'').toLowerCase().endsWith(Access.DOMAIN)) return false;
+  PLAY_GAMES=[];
+  await loadPlayroom();
+  if(auth.currentUser!==u) return true;   // 그사이 로그아웃·계정 전환 — 새 로그인 흐름이 화면을 맡는다
+  if(!PLAY_GAMES.some(g=>g.show!==false)) return false;
+  playOnly=true; playOpen=true;
+  updateHeader(null);                     // 매뉴얼·이동 메뉴·신고 단추는 숨기고 이름·로그아웃만 남긴다
+  document.getElementById('hdr-user').style.display='flex';
+  document.getElementById('hdr-bell-wrap').style.display='none';
+  document.getElementById('hdr-avatar').style.display='none';
+  document.getElementById('hdr-name').textContent=u.displayName||u.email;
+  document.getElementById('dash-greet').textContent='🎮 놀이방';
+  showPage('dash-page');
+  renderGradeTabs(); renderCards();
+  return true;
+}
 function playGames(){ return isTeacherAcct() ? PLAY_GAMES : PLAY_GAMES.filter(g=>g.show!==false); }
-function playTabOn(){ return isTeacherAcct() || playGames().length>0; }
+function playTabOn(){ return playOnly || isTeacherAcct() || playGames().length>0; }
 function playShowing(){ return playOpen && playTabOn(); }
 function playTabHtml(){ return playTabOn() ? `<button type="button" class="grade-tab gp${playShowing()?' on':''}" data-play="1">🎮 놀이방</button>` : ''; }
 function openPlayroom(){
@@ -1678,7 +1702,9 @@ function openPlayroom(){
 function renderPlayroom(){
   const box=document.getElementById('play-box'); if(!box) return;
   const list=playGames();
-  box.innerHTML = !list.length
+  box.innerHTML = !list.length && playOnly
+    ? '<div class="play-empty">지금은 놀이방이 닫혀 있어요.</div>'
+    : !list.length
     ? '<div class="play-empty">아직 게임이 없어요. 편집 화면 왼쪽 아래 「🎮 놀이방」에서 게임 링크를 넣어 주세요.</div>'
     : '<div class="play-grid">'+list.map(g=>`<a class="play-card${g.show===false?' off':''}" href="${escHtml(g.url)}" target="_blank" rel="noopener noreferrer">
         <span class="play-ico">${escHtml(g.icon||'🎮')}</span>
@@ -1756,6 +1782,7 @@ function gradeBlocked(ws){
   return true;
 }
 function setGrade(g){
+  if(playOnly) return;   // 🎮 놀이방만 쓰는 계정은 단원으로 못 나간다
   const lg=studentGradeLock(); if(lg) g=lg;
   curGrade=GRADES.includes(g)?g:0;
   playOpen=false;   // 🎮 놀이방을 보고 있었으면 단원으로 돌아온다
@@ -1769,6 +1796,12 @@ function renderGradeTabs(){
   const cur=curGrade??0;
   const lg=studentGradeLock();
   const sub=document.getElementById('dash-sub');
+  if(playOnly){   // 명단에 없는 학교 계정: 학년 버튼 없이 안내만
+    box.innerHTML=''; box.style.display='none';
+    if(sub) sub.textContent='게임을 누르면 새 창에서 열려요. 학급 명단에 없는 계정이라 놀이방만 쓸 수 있어요 — 학습지를 풀려면 수학 선생님께 등록을 부탁하세요.';
+    return;
+  }
+  if(box.style) box.style.display='';
   const play=playShowing(), playSub='게임을 누르면 새 창에서 열려요.';
   const bind=()=>box.querySelectorAll('button.grade-tab').forEach(b=>b.addEventListener('click',()=>b.dataset.play ? openPlayroom() : setGrade(+b.dataset.g)));
   if(lg){   // 묶인 학생: 자기 학년 표시 하나만 (놀이방을 보는 동안은 그 표시가 돌아오는 버튼이 된다)
